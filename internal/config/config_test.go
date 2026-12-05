@@ -17,7 +17,7 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	if cfg.API != "https://api.openai.com/v1/chat/completions" {
 		t.Fatalf("unexpected API: %s", cfg.API)
 	}
-	if cfg.Model != "gpt-4.1" || cfg.Tokens != 500 || cfg.MaxHistoryTurns != 10 {
+	if cfg.Model != "gpt-6-luna" || cfg.Tokens != 500 || cfg.MaxHistoryTurns != 10 {
 		t.Fatalf("unexpected defaults: %#v", cfg)
 	}
 	if !cfg.Markdown {

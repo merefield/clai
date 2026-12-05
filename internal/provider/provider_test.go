@@ -13,9 +13,12 @@ import (
 )
 
 func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/chat/completions", Model: "gpt-4.1", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
-	client := &HTTPClient{config: cfg, kind: OpenAI}
+	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
+	client := New(cfg, nil)
 	payload := client.openAIPayload(Request{Messages: []model.Message{model.TextMessage("user", "hello")}, Tools: []model.ToolDefinition{{"type": "function"}}})
+	if payload["reasoning_effort"] != "none" || payload["temperature"] != 0.1 {
+		t.Fatalf("Luna Chat Completions needs explicit none reasoning with sampling: %#v", payload)
+	}
 	if _, exists := payload["messages"]; !exists {
 		t.Fatalf("chat completions payload should contain messages: %#v", payload)
 	}
@@ -32,7 +35,7 @@ func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 }
 
 func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Reasoning: "low", Tokens: 500, Temperature: 0.1}
 	client := &HTTPClient{config: cfg, kind: OpenAI}
 	payload := client.openAIPayload(Request{
 		Messages: []model.Message{
@@ -68,7 +71,7 @@ func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *tes
 	if text["format"].(map[string]any)["type"] != "json_schema" {
 		t.Fatalf("text format = %#v", text)
 	}
-	if payload["reasoning"].(map[string]any)["effort"] != "medium" {
+	if reasoning, _ := payload["reasoning"].(map[string]any); reasoning["effort"] != "low" {
 		t.Fatalf("reasoning = %#v", payload["reasoning"])
 	}
 	tools := payload["tools"].([]model.ToolDefinition)

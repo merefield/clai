@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+const defaultModel = "gpt-6-luna"
 
 const defaultText = `key=
 
@@ -18,7 +21,7 @@ markdown=true
 expose_current_dir=true
 max_history_turns=10
 api=https://api.openai.com/v1/chat/completions
-model=gpt-4.1
+model=` + defaultModel + `
 json_mode=false
 temp=0.1
 tokens=500
@@ -150,6 +153,12 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
+// IsOpenAIEndpoint reports whether endpoint uses the official OpenAI API host.
+func IsOpenAIEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && strings.EqualFold(u.Hostname(), "api.openai.com")
+}
+
 func (c *Config) refresh() {
 	c.Key = c.values["key"]
 	c.HighContrast = boolValue(c.values["hi_contrast"], false)
@@ -157,7 +166,11 @@ func (c *Config) refresh() {
 	c.ExposeCurrentDir = boolValue(c.values["expose_current_dir"], true)
 	c.MaxHistoryTurns = intValue(c.values["max_history_turns"], 10, 1)
 	c.API = stringValue(c.values["api"], "https://api.openai.com/v1/chat/completions")
-	c.Model = stringValue(c.values["model"], "gpt-4.1")
+	modelFallback := "gpt-4.1" // Preserve the fallback for custom endpoints.
+	if IsOpenAIEndpoint(c.API) {
+		modelFallback = defaultModel
+	}
+	c.Model = stringValue(c.values["model"], modelFallback)
 	c.JSONMode = boolValue(c.values["json_mode"], false)
 	c.Temperature = floatValue(c.values["temp"], 0.1)
 	c.Tokens = intValue(c.values["tokens"], 500, 1)

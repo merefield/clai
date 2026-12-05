@@ -148,10 +148,12 @@ The defaults are:
 
 ```ini
 api=https://api.openai.com/v1/chat/completions
-model=gpt-4.1
+model=gpt-6-luna
 risk_appetite=0
 use_tools=false
 ```
+
+GPT-6 Luna defaults to `none` reasoning on Chat Completions so tool calls work. If your OpenAI config still specifies `gpt-4.1`, use `clai setup` to change the model; saved settings are not rewritten on upgrade. If you keep Chat Completions with tools enabled, clear any saved `reasoning` value or set `reasoning=none` in your config. To use Luna tools with higher reasoning effort, switch to the OpenAI Responses endpoint.
 
 Configuration is stored in `~/.config/clai.cfg` with mode `0600`. The API key is stored in that plain-text local file, so protect the account and filesystem that contain it.
 
@@ -623,7 +625,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `expose_current_dir` | `true` | Include the current working directory in model context. |
 | `max_history_turns` | `10` | Maximum number of user turns retained in persisted history. |
 | `api` | `https://api.openai.com/v1/chat/completions` | Provider endpoint used for requests and adapter detection. |
-| `model` | `gpt-4.1` | Model sent to the provider. |
+| `model` | `gpt-6-luna` | Model sent to the provider. |
 | `json_mode` | `false` | Ask the provider to enforce CLAI's structured response schema. |
 | `temp` | `0.1` | Sampling temperature. Invalid values fall back to `0.1`. |
 | `tokens` | `500` | Maximum requested output tokens. Invalid or non-positive values fall back to `500`. |
