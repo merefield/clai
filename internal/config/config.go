@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+const defaultModel = "gpt-6-luna"
 
 const defaultText = `key=
 
@@ -18,7 +21,7 @@ markdown=true
 expose_current_dir=true
 max_history_turns=10
 api=https://api.openai.com/v1/chat/completions
-model=gpt-4.1
+model=` + defaultModel + `
 json_mode=false
 temp=0.1
 tokens=500
@@ -157,7 +160,11 @@ func (c *Config) refresh() {
 	c.ExposeCurrentDir = boolValue(c.values["expose_current_dir"], true)
 	c.MaxHistoryTurns = intValue(c.values["max_history_turns"], 10, 1)
 	c.API = stringValue(c.values["api"], "https://api.openai.com/v1/chat/completions")
-	c.Model = stringValue(c.values["model"], "gpt-4.1")
+	modelFallback := "gpt-4.1" // Preserve the fallback for custom endpoints.
+	if endpoint, err := url.Parse(c.API); err == nil && strings.EqualFold(endpoint.Hostname(), "api.openai.com") {
+		modelFallback = defaultModel
+	}
+	c.Model = stringValue(c.values["model"], modelFallback)
 	c.JSONMode = boolValue(c.values["json_mode"], false)
 	c.Temperature = floatValue(c.values["temp"], 0.1)
 	c.Tokens = intValue(c.values["tokens"], 500, 1)

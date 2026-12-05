@@ -31,6 +31,54 @@ func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 	}
 }
 
+func TestLunaReasoningPayload(t *testing.T) {
+	tests := []struct {
+		name, endpoint, effort, wantEffort string
+		wantTemp, tools, wantError         bool
+	}{
+		{"default chat answer", "https://api.openai.com/v1/chat/completions", "", "none", true, false, false},
+		{"default chat tools", "https://api.openai.com/v1/chat/completions", "", "none", true, true, false},
+		{"explicit chat low", "https://api.openai.com/v1/chat/completions", "low", "low", false, false, false},
+		{"chat low with tools", "https://api.openai.com/v1/chat/completions", "low", "", false, true, true},
+		{"responses low with tools", "https://api.openai.com/v1/responses", "low", "low", false, true, false},
+		{"default responses", "https://api.openai.com/v1/responses", "", "none", true, false, false},
+		{"generic unaffected", "https://custom.example/v1/chat/completions", "", "", true, true, false},
+		{"generic explicit effort preserved", "https://custom.example/v1/chat/completions", "low", "low", true, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := New(&config.Config{API: tt.endpoint, Model: "gpt-6-luna", Reasoning: tt.effort, Temperature: 0.1}, nil)
+			req := Request{Messages: []model.Message{model.TextMessage("user", "hello")}}
+			if tt.tools {
+				req.Tools = []model.ToolDefinition{{"type": "function"}}
+			}
+			payload, _, _, err := client.build(req)
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "Responses endpoint") {
+					t.Fatalf("expected guidance to switch endpoints, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			effort, _ := payload["reasoning_effort"].(string)
+			if reasoning, ok := payload["reasoning"].(map[string]any); ok {
+				effort, _ = reasoning["effort"].(string)
+			}
+			if effort != tt.wantEffort {
+				t.Errorf("reasoning = %q, want %q: %#v", effort, tt.wantEffort, payload)
+			}
+			if _, ok := payload["temperature"]; ok != tt.wantTemp {
+				t.Errorf("unexpected sampling parameters: %#v", payload)
+			}
+			if _, ok := payload["tools"]; ok != tt.tools {
+				t.Errorf("unexpected tools: %#v", payload)
+			}
+		})
+	}
+}
+
 func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *testing.T) {
 	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: 0.1}
 	client := &HTTPClient{config: cfg, kind: OpenAI}

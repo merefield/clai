@@ -148,10 +148,12 @@ The defaults are:
 
 ```ini
 api=https://api.openai.com/v1/chat/completions
-model=gpt-4.1
+model=gpt-6-luna
 risk_appetite=0
 use_tools=false
 ```
+
+The default OpenAI setup uses GPT-6 Luna with reasoning set to `none`. Existing settings are not rewritten. If you use OpenAI with a saved `gpt-4.1`, run `clai setup`, keep your API key and endpoint, and enter `gpt-6-luna` at the model prompt. If you use tools on Chat Completions, leave `reasoning` blank or set it to `none` in your config.
 
 Configuration is stored in `~/.config/clai.cfg` with mode `0600`. The API key is stored in that plain-text local file, so protect the account and filesystem that contain it.
 
@@ -431,7 +433,9 @@ When `json_mode=true`, CLAI requests provider-enforced structured JSON:
 - Anthropic uses structured output configuration.
 - Gemini uses a JSON response schema.
 
-For OpenAI Responses, `reasoning` is sent as `reasoning.effort` only for known reasoning-model families; CLAI also omits `temperature` for those reasoning models because they do not accept sampling parameters. For OpenAI Chat Completions, `reasoning` is sent as `reasoning_effort` only for known reasoning-model families; generic compatible completion endpoints receive the configured value directly. For Ollama, any non-empty `reasoning` value enables `think: true` and also requests JSON output.
+For GPT-6 Luna on the official OpenAI endpoints, CLAI sends `none` when `reasoning` is empty. Luna requires `none` for tool calls on Chat Completions. To use tools with `reasoning=low` or higher, switch to the Responses endpoint. CLAI omits temperature for Luna when reasoning is enabled.
+
+For other models on OpenAI Responses, `reasoning` is sent as `reasoning.effort` only for known reasoning-model families; CLAI also omits `temperature` for those reasoning models because they do not accept sampling parameters. For OpenAI Chat Completions, `reasoning` is sent as `reasoning_effort` only for known reasoning-model families; generic compatible completion endpoints receive the configured value directly. For Ollama, any non-empty `reasoning` value enables `think: true` and also requests JSON output.
 
 Example OpenAI Responses configuration:
 
@@ -623,11 +627,11 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `expose_current_dir` | `true` | Include the current working directory in model context. |
 | `max_history_turns` | `10` | Maximum number of user turns retained in persisted history. |
 | `api` | `https://api.openai.com/v1/chat/completions` | Provider endpoint used for requests and adapter detection. |
-| `model` | `gpt-4.1` | Model sent to the provider. |
+| `model` | `gpt-6-luna` | Model sent to the provider. |
 | `json_mode` | `false` | Ask the provider to enforce CLAI's structured response schema. |
 | `temp` | `0.1` | Sampling temperature. Invalid values fall back to `0.1`. |
 | `tokens` | `500` | Maximum requested output tokens. Invalid or non-positive values fall back to `500`. |
-| `reasoning` | empty | Optional reasoning-effort value; provider behavior is described above. |
+| `reasoning` | empty | Optional reasoning effort. When empty, GPT-6 Luna on the official OpenAI endpoints uses `none`. |
 | `system_one_key` | empty | Optional System One-compatible API credential for typed intent routing and risk auditing. |
 | `system_one_api` | `https://api.typesafe.ai/v1/systemone` | System One-compatible HTTPS evaluation endpoint. Used only when key, API, and model are all present. Redirects must remain on the configured HTTPS origin (same host and port). |
 | `system_one_model` | `jev-latest` | System One model used for typed judgments. |
