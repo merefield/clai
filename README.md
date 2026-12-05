@@ -5,17 +5,12 @@
 [![Go 1.27.4](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white&style=flat-square)](go.mod)
 [![License](https://img.shields.io/github/license/merefield/clai?style=flat-square&cacheSeconds=300)](LICENSE.txt)
 
-CLAI is an AI-powered terminal assistant that turns natural-language requests into shell commands you can inspect, edit, approve, or reject before they run.
+CLAI is an AI-powered terminal assistant that answers questions and turns natural-language requests into Bash command proposals. Review, edit, or copy a command before running it under your configured risk policy.
 
 ```text
 clai list files by size
 clai how much is 3 times pi
 ```
-
-The primary implementation is now Go. It keeps the existing `clai <request...>` interface, configuration and history locations, and risk controls while moving API clients, orchestration, persistence, terminal UI, and LLM tools into typed Go packages.
-
-> [!NOTE]
-> This release migrates CLAI's runtime from the former Bash script to a compiled Go binary. Existing configuration, history, command syntax, and shell integration continue to be used; legacy `~/.clai_tools` Bash plugins do not. See [Migration from the Bash version](#migration-from-the-bash-version) before removing old files.
 
 ![CLAI command suggestion and confirmation flow](docs/assets/examples.png)
 
@@ -27,6 +22,8 @@ The primary implementation is now Go. It keeps the existing `clai <request...>` 
 - Structured command, explanation, risk, and missing-variable responses
 - Green, amber, and red command risk levels
 - Review, edit, approval, and additional danger-zone confirmation
+- Copy proposed commands and shell examples to the clipboard, including over supported SSH terminals
+- Hand off interactive commands to your shell for review and execution
 - Live command stdout and stderr
 - Optional error analysis after a command fails
 - Persistent conversation history with configurable retention
@@ -168,10 +165,11 @@ clai show the ten largest files under this directory
 
 Run `clai` without arguments for an interactive session. Enter `exit` to leave it.
 
-A request containing `?` uses question mode and returns an explanation without proposing a command:
+Use `--question` to ask for an answer without executing a command, or `--execute` to explicitly request a command proposal under your normal risk policy:
 
 ```bash
-clai "how do I show hidden files?"
+clai --question "how do I show hidden files?"
+clai --execute show hidden files
 ```
 
 ### Markdown responses
@@ -656,7 +654,7 @@ Re-run `clai setup` to change the credential, endpoint, model, or risk appetite.
 
 ### Path overrides
 
-The default compatible paths are:
+The default paths are:
 
 | Data | Default path | Override |
 | --- | --- | --- |
@@ -859,14 +857,14 @@ External servers run with the invoking user's authority and must be treated as t
 
 ## Architecture
 
-The Go implementation keeps orchestration separate from operating-system and provider boundaries:
+CLAI keeps orchestration separate from operating-system and provider boundaries:
 
 | Package | Responsibility |
 | --- | --- |
 | `cmd/clai` | Cobra entry point, signals, help, version, and shell initialization. |
 | `internal/app` | Session orchestration, prompts, structured replies, variables, risk decisions, and error recovery. |
-| `internal/config` | Compatible `key=value` configuration, defaults, validation, and atomic private writes. |
-| `internal/history` | Compatible JSON history, retention, rendering, clearing, and atomic persistence. |
+| `internal/config` | `key=value` configuration, defaults, validation, and atomic private writes. |
+| `internal/history` | JSON history, retention, rendering, clearing, and atomic persistence. |
 | `internal/model` | Shared typed messages, tool calls, replies, risks, and command results. |
 | `internal/provider` | Native HTTP payloads, authentication, response parsing, and provider-specific structured output. |
 | `internal/runner` | Context-aware Bash execution, live output, capture, and result truncation. |
@@ -905,7 +903,7 @@ Available targets:
 | `make integration-test` | Run the installer and migration-cleanup Bats suites. |
 | `make check` | Run vet, Go tests, and installer tests. |
 | `make install-wikipedia` | Build and install the optional tutorial MCP server and manifest. |
-| `make cleanup-legacy` | Dry-run the conservative Bash-install cleanup script. |
+| `make cleanup-legacy` | Dry-run [cleanup of obsolete installation files](scripts/cleanup-legacy.sh). |
 | `make clean` | Run `go clean` and remove the local `clai` binary. |
 
 Run the race detector separately when changing concurrent or I/O behavior:
@@ -914,7 +912,7 @@ Run the race detector separately when changing concurrent or I/O behavior:
 go test -race ./...
 ```
 
-Tests use fake providers and isolated temporary state; they do not make successful live API calls. CI runs the full `make check` workflow.
+Tests use fake providers and isolated temporary state; they do not make successful live API calls. [CI](.github/workflows/ci.yml) checks formatting where supported, runs vet, race-enabled tests and builds on Linux, macOS and Windows, and validates installers and the GoReleaser configuration. A separate job checks Go code duplication.
 
 GoReleaser builds static Linux, macOS, and Windows archives and a checksum file from tags. Test the release configuration locally without publishing:
 
@@ -925,81 +923,6 @@ goreleaser release --snapshot --clean --skip=publish
 Pushing a semantic-version tag that matches [`internal/app/VERSION`](internal/app/VERSION) runs [the release workflow](.github/workflows/release.yml), repeats the complete cross-platform check suite, and publishes only a GitHub Release with the configured archives and `checksums.txt`. No package manager, container registry, or announcement publisher is configured. The workflow checks out and validates the selected tag before building, so the binary version and archive names continue to come from that tag.
 
 For a new release, update `internal/app/VERSION` in the release PR, merge it, then create and push the matching `vX.Y.Z` tag from that merge commit. Do not maintain the release number in any other source or workflow file.
-
-## Migration from the Bash version
-
-The Go implementation replaces the former Bash application while preserving the `clai request words here` interface and established configuration, history, prompt, risk, and shell-initialization behavior. The removed Bash sources, documentation, and tests remain available through Git history; they are not duplicated in the current working tree or release artifacts.
-
-### Why migrate
-
-The Bash application had grown into a large program responsible for provider-specific JSON, state persistence, process execution, terminal presentation, and an in-process plugin contract. Go provides clearer package boundaries and compile-time types for those responsibilities, deterministic HTTP and JSON handling, bounded and cancellation-aware command execution, race-tested concurrency, and reproducible native release binaries. Users no longer need `curl` or `jq` at runtime.
-
-The migration also replaces sourced Bash plugins with independently versioned MCP server processes. A plugin can now live in its own repository, use its own dependencies and API credentials, be discovered without changing CLAI, and fail without sharing CLAI's shell process. This is an intentional plugin-contract change; legacy `~/.clai_tools/*.sh` files are not loaded by the Go version.
-
-### Reused and obsolete paths
-
-| Path or integration | Migration treatment |
-| --- | --- |
-| `~/.config/clai.cfg` or `CLAI_CONFIG` | Reused. Contains provider settings and must not be deleted. |
-| `${XDG_STATE_HOME:-~/.local/state}/clai/history_com.json` or `CLAI_HISTORY` | Reused. Conversation history must not be deleted. |
-| Existing shell alias from `clai shell-init` | Reused because it invokes the same `clai` command name. |
-| `/usr/local/bin/clai` or the selected install target | Reused as the command location and replaced with the Go binary. |
-| `${XDG_CONFIG_HOME:-~/.config}/clai/tools.d` or `CLAI_TOOLS_DIR` | Current Go MCP plugins; never treated as legacy. |
-| `/usr/local/lib/clai/clai.sh` | Obsolete after the active command has been replaced by the Go binary. |
-| The three unmodified stock scripts under `~/.clai_tools` | Obsolete. Modified and third-party files are preserved for manual migration or archival. |
-
-The cleanup does not uninstall `curl`, `jq`, Bash, or any system package because they may be used by unrelated software.
-
-### Recommended migration
-
-Optionally create a private config backup, then install the Go version with either the release bootstrap or a source checkout.
-
-The release bootstrap is the quickest migration path. It downloads the binary for the current platform, verifies the release checksum and reported version, and replaces the active `/usr/local/bin/clai` command:
-
-```bash
-install -m 0600 ~/.config/clai.cfg ~/.config/clai.cfg.pre-go
-curl -fsSL https://raw.githubusercontent.com/merefield/clai/main/install-release.sh | sh
-```
-
-Set `CLAI_BIN_DIR="$HOME/.local/bin"` on the `sh` command as shown in [Quickstart](#quickstart) when the existing command is installed there. Alternatively, build and install from source:
-
-```bash
-git clone https://github.com/merefield/clai.git
-cd clai
-./install.sh
-```
-
-Whichever installation path you choose, test the Go binary before cleaning anything:
-
-```bash
-clai --version
-clai how much is 3 times pi
-```
-
-The legacy cleanup script remains in the repository. If you used the release bootstrap without an existing checkout, clone the repository before continuing. Review the cleanup without changing the filesystem:
-
-```bash
-./scripts/cleanup-legacy.sh
-# or: make cleanup-legacy
-```
-
-If every listed path is expected, apply it:
-
-```bash
-./scripts/cleanup-legacy.sh --apply
-```
-
-The script refuses to proceed unless the active `clai` is a native Linux or macOS binary that identifies itself through `clai --version`, and refuses to remove a legacy payload still targeted by the active command. It removes only files whose SHA-256 hashes match the final stock Bash release, removes directories only when they become empty, and prints every preserved path. Unknown, modified, and third-party legacy plugins remain under `~/.clai_tools` for manual porting to MCP or archival.
-
-For non-default old locations, identify both paths explicitly:
-
-```bash
-CLAI_LEGACY_INSTALL_DIR="$HOME/.local/lib/clai" \
-CLAI_LEGACY_TOOLS_DIR="$HOME/.clai_tools" \
-./scripts/cleanup-legacy.sh --clai-path "$HOME/.local/bin/clai"
-```
-
-Do not apply cleanup until the Go binary has passed your normal workflows. Before cleanup, rollback is simply restoring the old command target; afterwards, retrieve the Bash implementation from Git history if it is needed.
 
 ## Credits and license
 
