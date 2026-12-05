@@ -114,9 +114,6 @@ func (c *HTTPClient) Complete(ctx context.Context, input Request) (Response, err
 func (c *HTTPClient) build(input Request) (map[string]any, string, map[string]string, error) {
 	headers := map[string]string{"Content-Type": "application/json"}
 	endpoint := c.config.API
-	if c.isOfficialLuna() && isCompletions(endpoint) && len(input.Tools) > 0 && c.lunaEffort() != "none" {
-		return nil, "", nil, errors.New("GPT-6 Luna tool calls on Chat Completions require reasoning=none; use the OpenAI Responses endpoint for higher reasoning effort")
-	}
 	switch c.kind {
 	case Anthropic:
 		headers["x-api-key"] = c.config.Key
@@ -138,6 +135,11 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 	}
 	payload := map[string]any{"model": c.config.Model, "messages": input.Messages}
 	ollama := isOllama(c.config.API)
+	luna := c.isOpenAILuna()
+	effort := c.config.Reasoning
+	if luna && effort == "" {
+		effort = "none"
+	}
 	if ollama {
 		payload["stream"] = false
 		payload["options"] = map[string]any{"num_predict": c.config.Tokens, "temperature": c.config.Temperature}
@@ -148,7 +150,7 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 			payload["think"] = true
 		}
 	} else {
-		if !c.isOfficialLuna() || c.lunaEffort() == "none" {
+		if !luna || effort == "none" {
 			payload["temperature"] = c.config.Temperature
 		}
 		payload["max_completion_tokens"] = c.config.Tokens
@@ -159,10 +161,8 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 				payload["response_format"] = map[string]any{"type": "json_object"}
 			}
 		}
-		if c.isOfficialLuna() && isCompletions(c.config.API) {
-			payload["reasoning_effort"] = c.lunaEffort()
-		} else if c.config.Reasoning != "" && isCompletions(c.config.API) && (c.kind != OpenAI || isReasoningModel(c.config.Model)) {
-			payload["reasoning_effort"] = c.config.Reasoning
+		if effort != "" && isCompletions(c.config.API) && (c.kind != OpenAI || luna || isReasoningModel(c.config.Model)) {
+			payload["reasoning_effort"] = effort
 		}
 	}
 	if len(input.Tools) > 0 {
@@ -182,8 +182,8 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	if input.PreviousResponseID != "" {
 		payload["previous_response_id"] = input.PreviousResponseID
 	}
-	luna := c.isOfficialLuna()
-	if (!luna && !isReasoningModel(c.config.Model)) || (luna && c.lunaEffort() == "none") {
+	reasoningModel := isReasoningModel(c.config.Model) || c.isOpenAILuna()
+	if !reasoningModel {
 		payload["temperature"] = c.config.Temperature
 	}
 	if instructions != "" {
@@ -192,9 +192,7 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	if c.config.JSONMode {
 		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": responseSchema()}}
 	}
-	if luna {
-		payload["reasoning"] = map[string]any{"effort": c.lunaEffort()}
-	} else if c.config.Reasoning != "" && isReasoningModel(c.config.Model) {
+	if c.config.Reasoning != "" && reasoningModel {
 		payload["reasoning"] = map[string]any{"effort": c.config.Reasoning}
 	}
 	if len(input.Tools) > 0 {
@@ -204,20 +202,9 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	return payload
 }
 
-func (c *HTTPClient) isOfficialLuna() bool {
+func (c *HTTPClient) isOpenAILuna() bool {
 	model := strings.ToLower(c.config.Model)
-	if c.kind != OpenAI || (model != "gpt-6-luna" && !strings.HasPrefix(model, "gpt-6-luna-")) {
-		return false
-	}
-	endpoint, err := url.Parse(c.config.API)
-	return err == nil && strings.EqualFold(endpoint.Hostname(), "api.openai.com")
-}
-
-func (c *HTTPClient) lunaEffort() string {
-	if effort := strings.ToLower(strings.TrimSpace(c.config.Reasoning)); effort != "" {
-		return effort
-	}
-	return "none"
+	return c.kind == OpenAI && (model == "gpt-6-luna" || strings.HasPrefix(model, "gpt-6-luna-"))
 }
 
 func responsesInput(messages []model.Message, continuation bool) (string, []map[string]any) {
