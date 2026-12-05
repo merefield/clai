@@ -153,7 +153,7 @@ risk_appetite=0
 use_tools=false
 ```
 
-GPT-6 Luna defaults to `none` reasoning on Chat Completions so tool calls work. If your OpenAI config still specifies `gpt-4.1`, use `clai setup` to change the model; saved settings are not rewritten on upgrade. To use Luna tools with higher reasoning effort, use the OpenAI Responses endpoint.
+GPT-6 Luna defaults to `none` reasoning on Chat Completions so tool calls work. If your OpenAI config still specifies `gpt-4.1`, use `clai setup` to change the model; saved settings are not rewritten on upgrade. If you keep Chat Completions with tools enabled, clear any saved `reasoning` value or set `reasoning=none` in your config. To use Luna tools with higher reasoning effort, switch to the OpenAI Responses endpoint.
 
 Configuration is stored in `~/.config/clai.cfg` with mode `0600`. The API key is stored in that plain-text local file, so protect the account and filesystem that contain it.
 

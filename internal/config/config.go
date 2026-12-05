@@ -153,6 +153,12 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
+// IsOpenAIEndpoint reports whether endpoint uses the official OpenAI API host.
+func IsOpenAIEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && strings.EqualFold(u.Hostname(), "api.openai.com")
+}
+
 func (c *Config) refresh() {
 	c.Key = c.values["key"]
 	c.HighContrast = boolValue(c.values["hi_contrast"], false)
@@ -161,7 +167,7 @@ func (c *Config) refresh() {
 	c.MaxHistoryTurns = intValue(c.values["max_history_turns"], 10, 1)
 	c.API = stringValue(c.values["api"], "https://api.openai.com/v1/chat/completions")
 	modelFallback := "gpt-4.1" // Preserve the fallback for custom endpoints.
-	if endpoint, err := url.Parse(c.API); err == nil && strings.EqualFold(endpoint.Hostname(), "api.openai.com") {
+	if IsOpenAIEndpoint(c.API) {
 		modelFallback = defaultModel
 	}
 	c.Model = stringValue(c.values["model"], modelFallback)

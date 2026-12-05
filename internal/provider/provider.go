@@ -58,7 +58,7 @@ func New(cfg *config.Config, client *http.Client) *HTTPClient {
 
 func Detect(endpoint string) Kind {
 	switch {
-	case strings.Contains(endpoint, "api.openai.com"):
+	case config.IsOpenAIEndpoint(endpoint):
 		return OpenAI
 	case strings.Contains(endpoint, "anthropic.com"):
 		return Anthropic

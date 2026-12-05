@@ -13,8 +13,8 @@ import (
 )
 
 func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
-	client := &HTTPClient{config: cfg, kind: OpenAI}
+	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
+	client := New(cfg, nil)
 	payload := client.openAIPayload(Request{Messages: []model.Message{model.TextMessage("user", "hello")}, Tools: []model.ToolDefinition{{"type": "function"}}})
 	if payload["reasoning_effort"] != "none" || payload["temperature"] != 0.1 {
 		t.Fatalf("Luna Chat Completions needs explicit none reasoning with sampling: %#v", payload)
