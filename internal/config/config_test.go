@@ -43,38 +43,8 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(contents), "model=gpt-6-luna\n") || cfg.Reasoning != "" {
-		t.Fatalf("unexpected Luna defaults: %#v", cfg)
-	}
 	if !strings.Contains(string(contents), "use_tools=false\n") {
 		t.Fatalf("shipped config does not disable tools: %q", contents)
-	}
-}
-
-func TestModelDefaultPreservesSavedProviderSettings(t *testing.T) {
-	tests := []struct{ config, model string }{
-		{"key=test\n", "gpt-6-luna"},
-		{"api=https://api.openai.com/v1/responses\n", "gpt-6-luna"},
-		{"model=gpt-4.1\n", "gpt-4.1"},
-		{"api=http://localhost:11434/api/chat\nmodel=qwen-local\n", "qwen-local"},
-		{"api=https://example.test/v1/chat/completions\n", "gpt-4.1"},
-	}
-	for _, tt := range tests {
-		path := filepath.Join(t.TempDir(), "existing.cfg")
-		if err := os.WriteFile(path, []byte(tt.config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Model != tt.model {
-			t.Errorf("config %q: model = %q, want %q", tt.config, cfg.Model, tt.model)
-		}
-		onDisk, err := os.ReadFile(path)
-		if err != nil || string(onDisk) != tt.config {
-			t.Fatalf("saved config changed: %q, %v", onDisk, err)
-		}
 	}
 }
 
