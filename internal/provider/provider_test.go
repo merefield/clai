@@ -35,7 +35,7 @@ func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 }
 
 func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Reasoning: "low", Tokens: 500, Temperature: 0.1}
 	client := &HTTPClient{config: cfg, kind: OpenAI}
 	payload := client.openAIPayload(Request{
 		Messages: []model.Message{
@@ -71,7 +71,7 @@ func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *tes
 	if text["format"].(map[string]any)["type"] != "json_schema" {
 		t.Fatalf("text format = %#v", text)
 	}
-	if payload["reasoning"].(map[string]any)["effort"] != "medium" {
+	if reasoning, _ := payload["reasoning"].(map[string]any); reasoning["effort"] != "low" {
 		t.Fatalf("reasoning = %#v", payload["reasoning"])
 	}
 	tools := payload["tools"].([]model.ToolDefinition)
