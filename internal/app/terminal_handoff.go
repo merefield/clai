@@ -18,18 +18,32 @@ func (a *Application) offerTerminal(ctx context.Context, command string, failed 
 	if failed {
 		a.UI.Info("The command may have partially completed. Review it before running it again; CLAI will not retry it automatically.")
 	}
-	choice, err := a.commandChoice(ctx, "return to your shell with this command? [c/t/N] (c: copy): ", command)
-	if errors.Is(err, io.EOF) && choice == "" {
-		return a.displayTerminalCommand(command)
+	for {
+		choice, err := a.UI.Choice("return to your shell with this command? [c/t/N] (c: copy and exit, t: hand off): ")
+		if errors.Is(err, io.EOF) {
+			return a.displayTerminalCommand(command)
+		}
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "c":
+			if err := a.copyCommand(ctx, command); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				a.UI.Error(err.Error())
+				continue
+			}
+			a.exitToShell = true
+			return nil
+		case "t":
+			return a.handoffCommand(command)
+		default:
+			a.UI.Cancel()
+			return nil
+		}
 	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	if choice != "t" {
-		a.UI.Cancel()
-		return nil
-	}
-	return a.handoffCommand(command)
 }
 
 func (a *Application) handoffCommand(command string) error {

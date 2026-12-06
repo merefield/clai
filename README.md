@@ -347,7 +347,7 @@ Risk is model-generated guidance, not a security boundary. Read every proposed o
 
 ### Copying commands
 
-Use `c` at an execution or shell-handoff prompt. After a one-shot request, run `clai copy`. In an interactive CLAI session, enter `/copy`. Copying works locally without an API key.
+Use `c` at an execution or shell-handoff prompt. The execution prompt stays open after copying. The handoff prompt returns you to your shell after copying. After a one-shot request, run `clai copy`. In an interactive CLAI session, enter `/copy`. Copying works locally without an API key.
 
 Copy uses the latest recorded request, including an edited command, a command that ran with result sharing off, a declined proposal, or a shell example from an advice-only reply. For Markdown advice with several tagged shell code blocks, it uses the last shell block. A prose-only request leaves nothing to copy.
 
@@ -364,7 +364,7 @@ Recognized interactive command ────────────────�
                                                ▼
 Other command → run once → terminal error → offer shell handoff
                                                │
-                                  c: copy and offer handoff again
+                                  c: copy and exit CLAI
                                   t: exit CLAI with the command
                                   N: cancel handoff
 ```

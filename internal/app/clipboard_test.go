@@ -19,11 +19,13 @@ func TestCopyAtCommandPrompts(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, prompt, input string
 		copyError                    error
-		wantRuns                     int
+		wantRuns, wantPrompts        int
+		wantExitToShell              bool
 	}{
-		{name: "execute", command: "printf 'café'\nprintf '%s' '$HOME'", prompt: "[y/e/c/t/N]", input: "c\ny\n", wantRuns: 1},
-		{name: "handoff", command: "tmux attach", prompt: "[c/t/N]", input: "c\nn\n"},
-		{name: "failed copy", command: "printf hello", prompt: "[y/e/c/t/N]", input: "c\nn\n", copyError: errors.New("clipboard unavailable")},
+		{name: "execute", command: "printf 'café'\nprintf '%s' '$HOME'", prompt: "[y/e/c/t/N]", input: "c\ny\n", wantRuns: 1, wantPrompts: 2},
+		{name: "handoff", command: "tmux new-session -s creator", prompt: "[c/t/N]", input: "c", wantPrompts: 1, wantExitToShell: true},
+		{name: "failed copy", command: "printf hello", prompt: "[y/e/c/t/N]", input: "c\nn\n", copyError: errors.New("clipboard unavailable"), wantPrompts: 2},
+		{name: "failed handoff copy", command: "tmux attach", prompt: "[c/t/N]", input: "c\nn\n", copyError: errors.New("clipboard unavailable"), wantPrompts: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, runner, out, handoff := handoffFixture(t, tc.input)
@@ -38,8 +40,9 @@ func TestCopyAtCommandPrompts(t *testing.T) {
 			if err := a.confirmAndRun(t.Context(), "request", model.Reply{Command: tc.command, Risk: model.RiskNone}, false); err != nil {
 				t.Fatal(err)
 			}
-			if len(copied) != 1 || copied[0] != tc.command || len(runner.calls) != tc.wantRuns || strings.Count(out.String(), tc.prompt) != 2 {
-				t.Fatalf("copied %q, ran %q, output %q", copied, runner.calls, out)
+			if len(copied) != 1 || copied[0] != tc.command || len(runner.calls) != tc.wantRuns ||
+				strings.Count(out.String(), tc.prompt) != tc.wantPrompts || a.exitToShell != tc.wantExitToShell {
+				t.Fatalf("copied %q, ran %q, exit=%t, output %q", copied, runner.calls, a.exitToShell, out)
 			}
 			if _, err := os.Stat(handoff); !os.IsNotExist(err) {
 				t.Fatalf("copy created a handoff: %v", err)
