@@ -8,6 +8,6 @@
     "ratchet": "node check.mjs --update-baseline"
   },
   "devDependencies": {
-    "jscpd": "5.4.2"
+    "jscpd": "5.4.3"
   }
 }
