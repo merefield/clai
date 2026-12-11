@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "toolVersion": "5.4.2",
+  "toolVersion": "5.4.3",
   "production": ["\\.go$"],
   "tests": ["_test\\.go$"],
   "exclude": ["(^|/)(vendor|dist|node_modules)/", "\\.generated\\."],

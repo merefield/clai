@@ -118,7 +118,7 @@ test("missing, corrupt and incompatible baselines fail rather than rebootstrap",
 });
 
 test("policy migrations preserve the old main ceiling and require exact provenance", () => {
-  const next = { ...policy, toolVersion: "5.4.3" };
+  const next = { ...policy, toolVersion: `${policy.toolVersion}-test` };
   const migration = {
     schemaVersion: 1,
     fromPolicy: policy,
@@ -352,7 +352,7 @@ func score(values []int) int {
   assert.ok(readFileSync(resolve(output, failed.report), "utf8"));
   assert.match(failed.report, /^production\/[^/]+\/jscpd-report\.json$/);
 
-  // jscpd 5.4.2 annotates known clones; --baseline does not filter totals.
+  // jscpd annotates known clones; --baseline does not filter totals.
   // Keep an existing clone in the base and compare full, unbaselined totals.
   writeFileSync(resolve(base, "copy1.go"), code);
   execFileSync("git", ["-C", base, "add", "copy1.go"]);
