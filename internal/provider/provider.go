@@ -141,6 +141,7 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		effort = "none"
 	}
 	if ollama {
+		payload["messages"] = ollamaMessages(input.Messages)
 		payload["stream"] = false
 		payload["options"] = map[string]any{"num_predict": c.config.Tokens, "temperature": c.config.Temperature}
 		if c.config.JSONMode || c.config.Reasoning != "" {
@@ -170,6 +171,38 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		payload["tool_choice"] = "auto"
 	}
 	return payload
+}
+
+// Native Ollama expects an argument object and the tool name on the result.
+// Keep the shared transcript in Chat Completions format for other providers.
+func ollamaMessages(messages []model.Message) []map[string]any {
+	items := make([]map[string]any, 0, len(messages))
+	names := make(map[string]string)
+	for _, message := range messages {
+		item := map[string]any{"role": message.Role, "content": message.ContentText()}
+		if len(message.ToolCalls) > 0 {
+			clear(names)
+			calls := make([]map[string]any, len(message.ToolCalls))
+			for i, call := range message.ToolCalls {
+				names[call.ID] = call.Function.Name
+				var args map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil || args == nil {
+					// A rejected tool call can still have a tool error to replay.
+					args = map[string]json.RawMessage{}
+				}
+				calls[i] = map[string]any{"id": call.ID, "type": "function", "function": map[string]any{
+					"index": i, "name": call.Function.Name, "arguments": args,
+				}}
+			}
+			item["tool_calls"] = calls
+		}
+		if message.Role == "tool" {
+			item["tool_call_id"] = message.ToolCallID
+			item["tool_name"] = names[message.ToolCallID]
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 func (c *HTTPClient) responsesPayload(input Request) map[string]any {

@@ -333,6 +333,40 @@ func TestCompleteOllamaUsesNativeOptionsAndParsesToolCalls(t *testing.T) {
 	}
 }
 
+func TestOllamaReplaysNativeToolArgumentsAndNames(t *testing.T) {
+	// Calls without IDs get positional IDs, which can recur in the next round.
+	var messages []model.Message
+	for _, name := range []string{"list_files", "read_file"} {
+		call := model.ToolCall{ID: "ollama_tool_call_0", Type: "function", Function: model.FunctionCall{Name: name, Arguments: `{"path":"docs"}`}}
+		assistant := model.NullMessage("assistant")
+		assistant.ToolCalls = []model.ToolCall{call}
+		result := model.TextMessage("tool", "result for "+name)
+		result.ToolCallID = call.ID
+		messages = append(messages, assistant, result)
+	}
+	cfg := &config.Config{API: "http://localhost:11434/api/chat"}
+	payload := New(cfg, nil).openAIPayload(Request{Messages: messages})
+	raw, err := json.Marshal(payload["messages"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replay []struct {
+		ToolName string `json:"tool_name"`
+		Calls    []struct {
+			Function struct{ Arguments map[string]string }
+		} `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(raw, &replay); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(messages); i += 2 {
+		original := messages[i].ToolCalls[0].Function
+		if len(replay[i].Calls) != 1 || replay[i].Calls[0].Function.Arguments["path"] != "docs" || replay[i+1].ToolName != original.Name || original.Arguments != `{"path":"docs"}` {
+			t.Fatalf("bad native replay or modified history: %s", raw)
+		}
+	}
+}
+
 func jsonResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
 }
