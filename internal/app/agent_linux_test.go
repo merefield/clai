@@ -336,6 +336,7 @@ func TestAgentConsentDetailsAreLocalAndRequireAnAnswer(t *testing.T) {
 		{"compact", "n\n", 0, 0},
 		{"repeat then default", "?\n?\n\n", 2, 0},
 		{"pasted command", "?\nyarn test\n", 1, 0},
+		{"lookalike yes", "?\nye\u017f\n", 1, 0},
 		{"EOF after details", "?\n\x04", 1, 0},
 		{"explicit yes", "?\nYES\n", 1, 1},
 	} {
