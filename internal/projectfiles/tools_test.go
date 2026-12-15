@@ -202,3 +202,37 @@ func TestSharedBudgetAndCancellation(t *testing.T) {
 		t.Fatal("read bypassed request limit")
 	}
 }
+
+func TestPrivatePathsRemainBlockedAcrossAtomicSavesAndCreation(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	config := writeFile(t, root, "state/preferences.txt", "sensitive first")
+	history := filepath.Join(root, "state", "previous.json")
+	tools := openTools(t, root, filepath.Join("state", "preferences.txt"), history)
+	if err := os.Link(config, filepath.Join(root, "state", "first-link")); err != nil {
+		t.Fatal(err)
+	}
+	next := writeFile(t, root, "state/next", "sensitive replacement")
+	if err := os.Rename(next, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(config, filepath.Join(root, "state", "new-link")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "state/previous.json", "sensitive history")
+	writeFile(t, root, "state/preferences.txt.tmp.1234", "sensitive in-flight save")
+	writeFile(t, root, "state/public.md", "public")
+	for _, name := range []string{"preferences.txt", "previous.json", "first-link", "new-link", "preferences.txt.tmp.1234"} {
+		if result, err := tools.Execute(t.Context(), Read, fmt.Sprintf(`{"path":"state/%s"}`, name)); err == nil {
+			t.Fatalf("read %s after save: %s", name, result)
+		}
+	}
+	list := call[scanResult](t, tools, List, `{"path":"state"}`)
+	if len(list.Matches) != 1 || list.Matches[0].Path != "state/public.md" {
+		t.Fatalf("private entries in listing: %+v", list)
+	}
+	search := call[scanResult](t, tools, Search, `{"path":".","query":"sensitive"}`)
+	if len(search.Matches) != 0 || search.Skipped != 0 {
+		t.Fatalf("searched private files: %+v", search)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -28,7 +29,7 @@ func Reserved(name string) bool {
 // Reader is inert until the application authorizes this request and calls Open.
 type Reader struct {
 	root    *os.Root
-	private []os.FileInfo
+	private []privatePath
 	calls   int
 }
 
@@ -40,12 +41,15 @@ func (r *Reader) Open(directory string, privatePaths ...string) error {
 		if name == "" {
 			continue
 		}
-		info, err := os.Stat(name)
-		if err == nil {
-			r.private = append(r.private, info)
-		} else if !os.IsNotExist(err) {
-			return errors.New("cannot determine private CLAI files")
+		absolute, err := filepath.Abs(name)
+		if err != nil {
+			return errUnavailable
 		}
+		info, err := os.Stat(absolute)
+		if err != nil && !os.IsNotExist(err) {
+			return errors.New("cannot determine private CLAI paths")
+		}
+		r.private = append(r.private, privatePath{absolute, info})
 	}
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() {
@@ -59,6 +63,10 @@ func (r *Reader) Open(directory string, privatePaths ...string) error {
 	if err != nil || !os.SameFile(info, actual) {
 		root.Close()
 		return errUnavailable
+	}
+	if r.excluded(directory, actual) {
+		root.Close()
+		return errors.New("run CLAI inside a project directory to share files")
 	}
 	r.root = root
 	return nil

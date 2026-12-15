@@ -20,6 +20,36 @@ const (
 
 var errUnavailable = errors.New("path is unavailable or excluded from project reading")
 
+type privatePath struct {
+	name    string
+	initial os.FileInfo
+}
+
+// Config and history are saved by atomic rename. Protect the pathname even
+// before creation, and the original and current file identities for aliases.
+func (r *Reader) excluded(name string, info os.FileInfo) bool {
+	for _, p := range r.private {
+		if strings.EqualFold(name, p.name) || (p.initial != nil && os.SameFile(p.initial, info)) {
+			return true
+		}
+		// CLAI writes private data to a sibling temporary file before rename.
+		if strings.HasPrefix(name, p.name+".tmp.") {
+			return true
+		}
+		current, err := os.Stat(p.name)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return true
+			}
+			continue
+		}
+		if os.SameFile(current, info) {
+			return true
+		}
+	}
+	return false
+}
+
 // Use the same exclusions for discovery, searching and direct reads. A model
 // may guess a filename even if it never appeared in a directory listing.
 func allowedName(name string) bool {
@@ -53,10 +83,8 @@ func (r *Reader) entry(root *os.Root, name string) (os.FileInfo, error) {
 	if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
 		return nil, errUnavailable
 	}
-	for _, private := range r.private {
-		if os.SameFile(private, info) {
-			return nil, errUnavailable
-		}
+	if r.excluded(filepath.Join(root.Name(), name), info) {
+		return nil, errUnavailable
 	}
 	return info, nil
 }

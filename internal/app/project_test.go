@@ -231,3 +231,33 @@ func TestProjectCallLimitIncludesBatchedCalls(t *testing.T) {
 		t.Fatalf("wrong number of file operations: %s", out)
 	}
 }
+
+func TestProjectRejectsHomeAliases(t *testing.T) {
+	for _, variant := range []string{"home", "trailing-separator", "symlink"} {
+		t.Run(variant, func(t *testing.T) {
+			a, out, root := contextFixture(t)
+			home := root
+			switch variant {
+			case "trailing-separator":
+				home += string(filepath.Separator)
+			case "symlink":
+				home = filepath.Join(filepath.Dir(root), "home-alias")
+				if err := os.Symlink(root, home); err != nil {
+					t.Skipf("cannot symlink home: %v", err)
+				}
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			contextFile(t, filepath.Join(root, "README.md"), "unrelated home data")
+			client := &fakeClient{tools: true, responses: []provider.Response{
+				{ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
+				{Text: "unwanted response"},
+			}}
+			a.Client = client
+			err := a.Run(t.Context(), []string{"--project", projectQuestion})
+			if err == nil || !strings.Contains(err.Error(), "inside a project directory") || len(client.requests) != 1 || strings.Contains(out.String(), "README.md") {
+				t.Fatalf("shared home via %s: %v / %s", variant, err, out)
+			}
+		})
+	}
+}

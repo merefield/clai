@@ -69,12 +69,13 @@ func (a *Application) authorizeProject() (bool, error) {
 		return false, err
 	}
 	root := locations.Project
-	if filepath.Dir(root) == root || root == locations.Home {
+	if filepath.Dir(root) == root {
 		return false, errors.New("run CLAI inside a project directory to share files")
 	}
 	// Pin the directory before prompting. No directory entries or file contents
-	// are read until the user grants access to this specific root.
-	if err := p.reader.Open(root, a.Config.Path, a.History.Path); err != nil {
+	// are read until the user grants access to this specific root. Compare
+	// the pinned root with the home directory by identity, including aliases.
+	if err := p.reader.Open(root, locations.Home, a.Config.Path, a.History.Path); err != nil {
 		return false, err
 	}
 	if !p.only {
