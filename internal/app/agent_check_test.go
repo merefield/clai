@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/merefield/clai/internal/model"
+	"github.com/merefield/clai/internal/shellintegration"
 	"github.com/merefield/clai/internal/systemone"
 )
 
@@ -175,5 +178,25 @@ func TestCheckTerminalHandoffIsNotAPass(t *testing.T) {
 	err := check.report(a.UI, runTask(t, a))
 	if err == nil || len(r.calls) != 0 || !strings.Contains(out.String(), "Not run") || !strings.Contains(out.String(), "return to your shell") {
 		t.Fatalf("terminal check executed: %v / %s", err, out)
+	}
+}
+
+func TestCheckedHandoffPreservesTheCommandAndUnverifiedStatus(t *testing.T) {
+	for _, duringCheck := range []bool{false, true} {
+		reply := step("pwd", model.RiskReversible)
+		if duringCheck {
+			reply = summary()
+		}
+		a, _, r, out := agentFixture(t, "t\n", reply)
+		path := filepath.Join(t.TempDir(), "command")
+		t.Setenv(shellintegration.HandoffFileEnv, path)
+		check := &agentCheck{command: "pwd"}
+		a.requestContext.agent.check = check
+		err := check.report(a.UI, runTask(t, a))
+		data, readErr := os.ReadFile(path)
+		if !errors.Is(err, ErrShellHandoff) || !errors.Is(err, ErrVerification) || len(r.calls) != 0 ||
+			readErr != nil || !strings.HasSuffix(string(data), "'pwd'") || !strings.Contains(out.String(), "Not run") {
+			t.Fatalf("handoff during verification=%t: %v / %q / %s", duringCheck, err, data, out)
+		}
 	}
 }

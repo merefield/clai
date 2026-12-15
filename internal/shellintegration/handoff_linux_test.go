@@ -71,6 +71,8 @@ func TestInteractiveShellHandoffQueuesTextWithoutExecuting(t *testing.T) {
 			{"ordinary-success", "data", 0, 0, false},
 			{"failure", "data", 7, 7, false},
 			{"explicit-handoff", "data", HandoffExitCode, 0, true},
+			{"unverified-handoff", "data", UnverifiedHandoffExitCode, 1, true},
+			{"unverified-missing", "missing", UnverifiedHandoffExitCode, 1, false},
 			{"missing-file", "missing", HandoffExitCode, 1, false},
 			{"empty-file", "empty", HandoffExitCode, 1, false},
 			{"symlink", "symlink", HandoffExitCode, 1, false},
@@ -109,8 +111,11 @@ func TestInteractiveShellHandoffQueuesTextWithoutExecuting(t *testing.T) {
 				}
 				// eval is used only to parse the known alias after defining it.
 				// The handed-off text is never evaluated by this test or wrapper.
-				script := initialization + "\neval 'computer request'\nprintf 'CLAI_STATUS=%s\\n' \"$?\"\n" + inspect + "\nprintf 'SHELL_RETURNED\\n'\n"
+				script := initialization + "\neval 'computer request' && printf 'CHAIN_RAN\\n'\nprintf 'CLAI_STATUS=%s\\n' \"$?\"\n" + inspect + "\nprintf 'SHELL_RETURNED\\n'\n"
 				output := runHandoffShell(t, shell, script, directory)
+				if strings.Contains(output, "CHAIN_RAN") != (test.wantStatus == 0) || (test.queued && strings.Contains(output, "no valid handoff")) {
+					t.Fatalf("wrong shell chaining or handoff status: %q", output)
+				}
 				if strings.Contains(output, pending) != test.queued || !strings.Contains(output, "SHELL_RETURNED") || !strings.Contains(output, fmt.Sprintf("CLAI_STATUS=%d", test.wantStatus)) {
 					t.Fatalf("queued text changed or shell did not return: %q", output)
 				}

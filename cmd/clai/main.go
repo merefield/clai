@@ -20,6 +20,9 @@ func main() {
 	defer cancel()
 	if err := newRootCommand(ctx).ExecuteContext(ctx); err != nil {
 		if errors.Is(err, app.ErrShellHandoff) {
+			if errors.Is(err, app.ErrVerification) {
+				os.Exit(shellintegration.UnverifiedHandoffExitCode)
+			}
 			os.Exit(shellintegration.HandoffExitCode)
 		}
 		if errors.Is(err, app.ErrVerification) {

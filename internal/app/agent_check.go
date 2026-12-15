@@ -80,6 +80,11 @@ func (c *agentCheck) report(console *ui.Console, err error) error {
 		console.OK("Verification · Passed (exit 0)")
 		return nil
 	}
+	// Queue a requested handoff, but keep an unverified task from satisfying
+	// an outer shell condition such as "clai --agent --check ... && ...".
+	if errors.Is(err, ErrShellHandoff) {
+		return errors.Join(err, ErrVerification)
+	}
 	if err != nil {
 		return err
 	}
