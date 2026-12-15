@@ -14,18 +14,19 @@ import (
 	"github.com/merefield/clai/internal/projectfiles"
 	"github.com/merefield/clai/internal/provider"
 	"github.com/merefield/clai/internal/runner"
+	"mvdan.cc/sh/v3/syntax"
 )
-
-const maxAgentActions = 10
 
 var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sharing and command approvals")
 var errAgentRepairLimit = errors.New("the last proposed command failed its syntax check and could not run because there was no action left for a repair")
 var errProjectToolCommand = errors.New("project file tools cannot be run as Bash commands")
 
-// Every native tool call and every Bash proposal costs one action. The final
-// summary has neither tools nor an execution path, even for a malformed reply.
+// Every native tool call and every Bash proposal costs one action. The forced
+// summary at the limit has no execution path, including the optional check.
 type agentTask struct {
+	limit      int
 	actions    int
+	check      *agentCheck
 	reads      map[string]bool
 	results    []agentResult
 	unregister func()
@@ -36,8 +37,19 @@ type agentResult struct {
 	digest  [sha256.Size]byte
 }
 
-func newAgentTask() *agentTask {
-	return &agentTask{reads: make(map[string]bool)}
+func newAgentTask(limit int) *agentTask {
+	return &agentTask{limit: limit, reads: make(map[string]bool)}
+}
+
+func (t *agentTask) remaining() int {
+	return t.limit - t.actions
+}
+
+func actionCount(n int) string {
+	if n == 1 {
+		return "1 action"
+	}
+	return fmt.Sprintf("%d actions", n)
 }
 
 func (a *Application) canOfferAgent() bool {
@@ -54,11 +66,11 @@ func validAgentOffer(response provider.Response) bool {
 	return ok && choice.NeedsAgent
 }
 
-func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, error) {
+func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bool, error) {
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
 	}
-	if automatic && a.Config.AgentAppetite != 1 {
+	if opts.kind == "" && a.Config.AgentAppetite != 1 {
 		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
 	policy := "confirm every command"
@@ -68,13 +80,20 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	case 2:
 		policy = "auto-run green and amber commands"
 	}
-	a.UI.Notice(fmt.Sprintf("Agent mode · up to %d actions · %s", maxAgentActions, policy),
+	a.UI.Notice(fmt.Sprintf("Agent mode · up to %s · %s", actionCount(a.Config.AgentMaxActions), policy),
 		"Commands run as you and can access files outside the project.")
 	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
 		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")
 	if a.SystemOne != nil {
 		a.UI.Notice("System One · "+providerHost(a.Config.SystemOneAPI),
 			"Risk checks send the request, proposed commands, risk labels and explanations. Explanations may quote file contents and command output.")
+	}
+	if opts.check != nil {
+		detail := "Your check requires separate approval. CLAI keeps it and its output out of the main model and history."
+		if a.SystemOne != nil {
+			detail += " System One receives the check for risk review before approval."
+		}
+		a.UI.Notice("Final check", detail)
 	}
 	if a.Config.AgentAppetite == 1 {
 		a.UI.Info("Starting agent mode with result sharing enabled by agent_appetite=1.")
@@ -83,8 +102,9 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	return a.confirmAccess(ctx, "allow agent mode and result sharing for this task? [y/N]: ")
 }
 
-func (a *Application) startAgent(ctx context.Context, query string) error {
-	a.requestContext.agent = newAgentTask()
+func (a *Application) startAgent(ctx context.Context, query string, check *agentCheck) error {
+	a.requestContext.agent = newAgentTask(a.Config.AgentMaxActions)
+	a.requestContext.agent.check = check
 	return a.runAgent(ctx, query, a.requestContext.agent)
 }
 
@@ -96,7 +116,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		}
 	}()
 	previousID := ""
-	for task.actions < maxAgentActions {
+	for task.remaining() > 0 {
 		response, err := a.nextResponse(ctx, "agent", provider.Request{Tools: a.toolDefinitions(), PreviousResponseID: previousID})
 		if err != nil {
 			return err
@@ -123,10 +143,10 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		previousID = ""
 		// Some tool-capable models announce a read in info or put a tool
 		// name in cmd instead of actually calling it. Give them one chance
-		// to request the read before ending a task with no observations.
-		if task.actions == 0 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
+		// to request the read when there is room for the retry and a read.
+		if task.actions == 0 && task.remaining() > 1 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
 			task.actions++
-			a.UI.Action(agentAction(task.actions), "No action was taken. Checking once for a missing project read.")
+			a.UI.Action(task.actionLabel(task.actions), "No action was taken. Checking once for a missing project read.")
 			if err := a.requestContext.observations.AppendReply(reply); err != nil {
 				return err
 			}
@@ -134,7 +154,12 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 			continue
 		}
 		if reply.Command == "" {
-			return a.finishAgent(reply.Info)
+			// A forced summary at the action limit and local preparation
+			// failures are stops, not a normal end of the agent's work.
+			if err := a.finishAgent(reply.Info); err != nil || task.check == nil {
+				return err
+			}
+			return a.runAgentCheck(ctx, query, task.check)
 		}
 		task.actions++
 		force, err := a.prepareReply(ctx, "agent", query, &reply)
@@ -153,12 +178,12 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		if reply.Command == "" {
 			return a.finishAgent(reply.Info)
 		}
-		a.UI.Command(agentAction(task.actions), reply)
+		a.UI.Command(task.actionLabel(task.actions), reply)
 		if task.repeats(reply.Command) {
 			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
 			force = true
 		}
-		result, err := a.reviewAndRun(ctx, query, &reply, force)
+		result, err := a.reviewAndRun(ctx, query, &reply, commandReview{forceConfirm: force})
 		if err != nil || result == nil {
 			return err
 		}
@@ -173,7 +198,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		}
 	}
 
-	a.UI.Info(fmt.Sprintf("Agent stopped at the %d-action limit. Requesting a summary.", maxAgentActions))
+	a.UI.Info(fmt.Sprintf("Agent stopped at the %d-action limit. Requesting a summary.", task.limit))
 	response, err := a.nextResponse(ctx, "agent_summary", provider.Request{PreviousResponseID: previousID})
 	if err != nil {
 		return err
@@ -188,8 +213,8 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 	return a.finishAgent(reply.Info)
 }
 
-func agentAction(number int) string {
-	return fmt.Sprintf("Agent action %d/%d", number, maxAgentActions)
+func (t *agentTask) actionLabel(number int) string {
+	return fmt.Sprintf("Agent action %d/%d", number, t.limit)
 }
 
 func completedResponse(reason string) bool {
@@ -265,7 +290,7 @@ func (a *Application) finishAgent(info string) error {
 }
 
 func (t *agentTask) reserveReads(calls []model.ToolCall) error {
-	if len(calls) > maxAgentActions-t.actions {
+	if len(calls) > t.remaining() {
 		return errors.New("agent tool batch would exceed the action limit")
 	}
 	for _, call := range calls {
@@ -296,24 +321,30 @@ func namesProjectTool(command string) bool {
 	return projectfiles.Reserved(name)
 }
 
-func checkAgentCommand(command string) error {
+func checkAgentCommand(command string) (*syntax.File, error) {
 	// The console strips terminal controls. Never execute text that would
 	// disappear when the user reviews an agent command.
 	for _, r := range command {
 		if (unicode.IsControl(r) && r != '\n') || unicode.Is(unicode.Cf, r) {
-			return errors.New("agent command contains hidden control characters")
+			return nil, errors.New("agent command contains hidden control characters")
 		}
 	}
 	if strings.TrimSpace(command) == "" || HasPlaceholders(command) {
-		return errors.New("agent command is empty or contains unresolved placeholders")
+		return nil, errors.New("agent command is empty or contains unresolved placeholders")
 	}
 	if namesProjectTool(command) {
-		return errProjectToolCommand
+		return nil, errProjectToolCommand
 	}
-	if invokesCLAI(command) {
-		return errors.New(runner.NestedAgentError)
+	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		// Bash -n remains the syntax authority, including for syntax this
+		// parser does not recognise. The live recursion guard still applies.
+		return nil, nil
 	}
-	return nil
+	if invokesCLAI(tree) {
+		return nil, errors.New(runner.NestedAgentError)
+	}
+	return tree, nil
 }
 
 // A changed result or an intervening read is new evidence. Permit verification

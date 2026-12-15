@@ -60,7 +60,7 @@ func (notify outputNotice) Write(p []byte) (int, error) {
 func (r Bash) Run(ctx context.Context, command string, options RunOptions) model.CommandResult {
 	stdout := newTailWriter(MaxCapturedStreamBytes)
 	stderr := newTailWriter(MaxCapturedStreamBytes)
-	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", command)
+	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", "--", command)
 	cmd.Env = shellintegration.WithoutHandoffEnvironment(os.Environ())
 	configureCommand(cmd)
 	if r.Stdin != nil {
@@ -75,7 +75,7 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 	}
 	restore, err := prepareTerminal(cmd, r.Stdin)
 	if err != nil {
-		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited}
+		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited, StartError: err}
 	}
 	err = runPrepared(cmd, options.Agent)
 	// A successful shell can leave a background descendant holding its output
@@ -88,21 +88,29 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 		err = errors.Join(err, restoreErr)
 		_, _ = stderr.Write([]byte(restoreErr.Error()))
 	}
-	exitCode := 0
+	result := model.CommandResult{Command: command, Edited: options.Edited}
 	if err != nil {
 		var exit *exec.ExitError
-		if errors.Is(err, errInterrupted) {
-			exitCode = 130
-		} else if errors.As(err, &exit) {
-			exitCode = exit.ExitCode()
-		} else {
-			exitCode = 1
+		switch {
+		case errors.Is(err, errInterrupted):
+			result.ExitCode, result.Interrupted = 130, true
+		case errors.As(err, &exit):
+			result.ExitCode = exit.ExitCode()
+			result.Interrupted = result.ExitCode < 0
+		default:
+			result.ExitCode = 1
+			if cmd.Process == nil {
+				result.StartError = err
+			} else {
+				result.RunError = err
+			}
 			if stderr.Len() == 0 {
 				_, _ = stderr.Write([]byte(err.Error()))
 			}
 		}
 	}
-	return model.CommandResult{Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(), Edited: options.Edited}
+	result.Stdout, result.Stderr = stdout.String(), stderr.String()
+	return result
 }
 
 func TailLines(value string, maximum int) string {

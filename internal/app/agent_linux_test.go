@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,50 @@ import (
 	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/systemone"
 )
+
+func TestAgentUsesConfiguredActionLimit(t *testing.T) {
+	for _, tc := range []struct {
+		entry string
+		limit int
+	}{
+		{"--agent", 1}, {"agent", 12}, {"offer", 2},
+	} {
+		t.Run(tc.entry, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			a.Config.Set("agent_max_actions", fmt.Sprint(tc.limit))
+			a.Config.Set("risk_appetite", "1")
+			a.Config.Set("agent_appetite", "1")
+			useTestTerminal(t, a, out)
+			client := a.Client.(*fakeClient)
+			args := []string{tc.entry, agentGoal}
+			if tc.entry == "offer" {
+				client.responses = append(client.responses, provider.Response{Text: agentRoutingReply})
+				args = args[1:]
+			}
+			first := len(client.responses)
+			for i := range tc.limit {
+				client.responses = append(client.responses, step(fmt.Sprintf("printf %d", i), model.RiskNone))
+			}
+			client.responses = append(client.responses, summary())
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := a.Run(ctx, args); err != nil {
+				t.Fatal(err)
+			}
+			log := out.String()
+			if len(a.Runner.(*fakeRunner).calls) != tc.limit || len(client.requests) != first+tc.limit+1 ||
+				!strings.Contains(log, fmt.Sprintf("up to %d action", tc.limit)) ||
+				!strings.Contains(log, fmt.Sprintf("Agent action %d/%d", tc.limit, tc.limit)) ||
+				!strings.Contains(log, fmt.Sprintf("%d-action limit", tc.limit)) {
+				t.Fatalf("wrong action limit: %s", log)
+			}
+			if !strings.Contains(requestText(client.requests[first+tc.limit-1]), "1 action remaining") ||
+				!strings.Contains(requestText(client.requests[first+tc.limit]), "action limit has been reached") {
+				t.Fatal("provider did not receive the remaining budget and final stop")
+			}
+		})
+	}
+}
 
 // Deliberately include a command alongside the offer. Even if the provider
 // ignores its contract, approving the mode must never execute that command.

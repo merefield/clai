@@ -11,11 +11,7 @@ import (
 // not evaluate expansions or interpret ordinary arguments as shell source.
 // Bash -n remains the syntax authority. The executable also checks its live
 // ancestry for calls hidden behind wrappers, expansions or scripts.
-func invokesCLAI(command string) bool {
-	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil {
-		return false
-	}
+func invokesCLAI(tree *syntax.File) bool {
 	for node := range syntax.Preorder(tree) {
 		if call, ok := node.(*syntax.CallExpr); ok && callsCLAI(call.Args) {
 			return true

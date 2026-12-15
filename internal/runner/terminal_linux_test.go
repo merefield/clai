@@ -80,6 +80,9 @@ func TestTerminalHelper(t *testing.T) {
 		t.Setenv("PATH", "")
 	}
 	result := runner.Run(ctx, command, RunOptions{Agent: agent})
+	if (mode == "cleanup" || mode == "0" || mode == "2" || mode == "ignores") && !result.Interrupted {
+		t.Fatalf("lost agent interrupt marker: %#v", result)
+	}
 	if mode == "cleanup" && (result.ExitCode != 130 || !strings.Contains(result.Stdout, "CLEANED_UP")) {
 		t.Fatalf("interrupt skipped cleanup or resumed the agent: %#v", result)
 	}

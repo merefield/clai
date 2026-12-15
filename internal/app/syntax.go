@@ -29,7 +29,7 @@ func (a *Application) checkGeneratedCommand(ctx context.Context, kind, template 
 		// A repair asks the provider for a new proposal. Charge it before
 		// making the call, even when the revised syntax is also invalid.
 		task := a.requestContext.agent
-		if task.actions >= maxAgentActions {
+		if task.remaining() <= 0 {
 			return errAgentRepairLimit
 		}
 		task.actions++

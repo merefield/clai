@@ -165,7 +165,7 @@ func (a *Application) runToolRound(ctx context.Context, calls []model.ToolCall) 
 		label := ""
 		if snapshot.agent != nil {
 			// The agent reserves every call in a batch before the first read.
-			label = agentAction(snapshot.agent.actions - len(calls) + index + 1)
+			label = snapshot.agent.actionLabel(snapshot.agent.actions - len(calls) + index + 1)
 		}
 		a.showToolAction(label, call, toolErr)
 		if toolErr != nil {

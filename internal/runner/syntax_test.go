@@ -8,6 +8,19 @@ import (
 	"testing"
 )
 
+func TestBashTreatsLeadingSignsAsCommandText(t *testing.T) {
+	bash := Bash{}
+	for _, name := range []string{"-clai-test", "+clai-test"} {
+		command := name + "() { exit 42; }; " + name
+		if diagnostic, err := bash.CheckSyntax(t.Context(), command); err != nil || diagnostic != "" {
+			t.Errorf("syntax check treated %q as options: %q, %v", command, diagnostic, err)
+		}
+		if got := bash.Run(t.Context(), command, RunOptions{}); got.ExitCode != 42 {
+			t.Errorf("Bash did not run %q: %+v", command, got)
+		}
+	}
+}
+
 func TestCheckSyntaxDoesNotRunCommandOrReadStartupHook(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("Bash is unavailable")

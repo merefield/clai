@@ -69,6 +69,11 @@ type CommandResult struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	Edited   bool   `json:"edited"`
+	// Local only. Shell exits can have the same status as a launch failure,
+	// a stream or terminal error, or an interrupt.
+	StartError  error `json:"-"`
+	RunError    error `json:"-"`
+	Interrupted bool  `json:"-"`
 }
 
 type ToolDefinition map[string]any

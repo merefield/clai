@@ -12,10 +12,13 @@ import (
 const HandoffFileEnv = "CLAI_HANDOFF_FILE"
 const MaxHandoffBytes = 64 * 1024
 
-// HandoffExitCode is reserved for a selected, successfully written handoff.
-// Ordinary command exit codes never propagate to the executable's exit status.
-// Parent wrappers consume the file only with this status, then return success.
-const HandoffExitCode = 85
+// Only a successfully written handoff may return one of these statuses.
+// Both queue the command. With --check the caller must still see a failure
+// because returning to the shell cannot verify the task.
+const (
+	HandoffExitCode           = 85
+	UnverifiedHandoffExitCode = 86
+)
 
 // WithoutHandoffEnvironment keeps the private parent/CLAI transport out of
 // executed commands and tool servers, including explicit MCP environment lists.

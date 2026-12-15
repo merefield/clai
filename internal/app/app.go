@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/merefield/clai/internal/config"
@@ -87,20 +88,29 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 	if handled, err := a.handleBuiltIn(ctx, args); handled {
 		return err
 	}
-	args, selected, requestedKind, err := parseRequestOptions(args)
+	args, opts, err := parseRequestOptions(args)
 	if err != nil {
 		return err
 	}
-	if len(selected) > 0 {
+	err = a.runParsed(ctx, args, opts)
+	if opts.check != nil {
+		return opts.check.report(a.UI, err)
+	}
+	return err
+}
+
+func (a *Application) runParsed(ctx context.Context, args []string, opts requestOptions) error {
+	requestedKind := opts.kind
+	if len(opts.skills) > 0 {
 		if !a.Config.SkillsEnabled {
 			return fmt.Errorf("skills are disabled by skills_enabled=false")
 		}
-		a.selectedSkills = selected
+		a.selectedSkills = opts.skills
 		_, catalog, err := a.discoverContext()
 		if err != nil {
 			return err
 		}
-		for _, name := range selected {
+		for _, name := range opts.skills {
 			if _, err := catalog.Find(name); err != nil {
 				return err
 			}
@@ -122,6 +132,11 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 	if requestedKind == "agent" && !a.UI.Interactive() {
 		return errAgentTerminal
 	}
+	if opts.check != nil {
+		if err := a.validateCheck(ctx, opts.check.command); err != nil {
+			return err
+		}
+	}
 	if a.Config.Key == "" {
 		if err := a.setup(ctx); err != nil {
 			return err
@@ -132,7 +147,7 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 		if requestedKind == "" && isClearRequest(query) {
 			return a.clearHistory()
 		}
-		return a.process(ctx, query, requestedKind)
+		return a.processRequest(ctx, query, opts)
 	}
 	if err := a.ensureToolsLoaded(ctx); err != nil {
 		return err
@@ -177,6 +192,10 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 			query = strings.TrimSpace(strings.TrimPrefix(query, "/agent"))
 			if query == "" {
 				a.UI.Error("usage: /agent <task>")
+				continue
+			}
+			if slices.ContainsFunc(strings.Fields(query), isCheckOption) {
+				a.UI.Error("Supply --check from your shell with clai --agent --check '<command>' <task>.")
 				continue
 			}
 			kind = "agent"
@@ -331,6 +350,11 @@ func (a *Application) confirmAccess(ctx context.Context, label string) (bool, er
 }
 
 func (a *Application) process(ctx context.Context, query, requestedKind string) error {
+	return a.processRequest(ctx, query, requestOptions{kind: requestedKind})
+}
+
+func (a *Application) processRequest(ctx context.Context, query string, opts requestOptions) error {
+	requestedKind := opts.kind
 	explicitProject := requestedKind == "project"
 	if explicitProject {
 		requestedKind = "question"
@@ -343,7 +367,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		return a.clearHistory()
 	}
 	if kind == "agent" {
-		if ok, err := a.confirmAgent(ctx, requestedKind == ""); !ok {
+		if ok, err := a.confirmAgent(ctx, opts); !ok {
 			return err
 		}
 	}
@@ -374,7 +398,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 	}
 	a.History.AppendText("user", query)
 	if kind == "agent" {
-		return a.startAgent(ctx, query)
+		return a.startAgent(ctx, query, opts.check)
 	}
 	previousResponseID := ""
 	for round := 0; round < 9; round++ {
@@ -410,12 +434,12 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 			if !offer || !validAgentOffer(response) {
 				return errors.New("cannot switch to agent mode during this request")
 			}
-			if ok, err := a.confirmAgent(ctx, true); !ok {
+			if ok, err := a.confirmAgent(ctx, opts); !ok {
 				return err
 			}
 			// Discard the routing reply, including any proposed command. A
 			// fresh agent turn starts from the user's original request.
-			return a.startAgent(ctx, query)
+			return a.startAgent(ctx, query, nil)
 		}
 		if len(response.ToolCalls) > 0 || response.FinishReason == "tool_calls" {
 			if !allowTools {
@@ -539,7 +563,9 @@ func (a *Application) auditRisk(ctx context.Context, query string, reply *model.
 		return false, fmt.Errorf("audit risk with system one: %w", err)
 	}
 	auditedRisk := NormalizeRisk(systemOneRisk(decision.Risk), reply.Command)
-	if riskRank(auditedRisk) > riskRank(reply.Risk) {
+	// A user-supplied check has no model label. For generated commands
+	// the model's classification remains the minimum risk.
+	if reply.Risk == "" || riskRank(auditedRisk) > riskRank(reply.Risk) {
 		reply.Risk = auditedRisk
 	}
 	return !systemone.ValidConfidence(decision.Confidence) || decision.Confidence < 0.65, nil
@@ -646,7 +672,7 @@ func (a *Application) messages(kind string, request provider.Request) []model.Me
 				system += " For a README request, call read_file on README.md first. Only list files if that path was not found. An info reply ends the request, so never announce a future read or describe a tool call in prose. Make the actual tool call first."
 			}
 		}
-		system += fmt.Sprintf(" %d actions remaining. Each individual tool call or command costs one action.", maxAgentActions-a.requestContext.agent.actions)
+		system += fmt.Sprintf(" %s remaining. Each individual tool call or command costs one action.", actionCount(a.requestContext.agent.remaining()))
 	}
 	local := a.requestContext.message(kind)
 	if local != "" {
@@ -746,7 +772,7 @@ func (a *Application) prepareReply(ctx context.Context, kind, query string, repl
 			return false, err
 		}
 		if kind == "agent" {
-			if err := checkAgentCommand(reply.Command); err != nil {
+			if _, err := checkAgentCommand(reply.Command); err != nil {
 				return false, err
 			}
 		}
@@ -774,7 +800,7 @@ func (a *Application) resolveVariables(ctx context.Context, reply *model.Reply) 
 }
 
 func (a *Application) confirmAndRun(ctx context.Context, originalQuery string, reply model.Reply, forceConfirm bool) error {
-	result, err := a.reviewAndRun(ctx, originalQuery, &reply, forceConfirm)
+	result, err := a.reviewAndRun(ctx, originalQuery, &reply, commandReview{forceConfirm: forceConfirm})
 	if err != nil || result == nil {
 		return err
 	}

@@ -44,20 +44,19 @@ func Init(shell, name, executable string) (string, error) {
   if [ "$_clai_restore_glob" -eq 1 ]; then set +f; fi
   unset _CLAI_SHELL_FLAGS
   if [ -n "$_clai_handoff_dir" ]; then
-    if [ "$_clai_status" -eq %d ]; then
-      _clai_status=1
+    if [ "$_clai_status" -eq %d ] || [ "$_clai_status" -eq %d ]; then
       if [ -f "$_clai_handoff_dir/command" ] && [ ! -L "$_clai_handoff_dir/command" ]; then
         IFS= read -r _clai_pending < "$_clai_handoff_dir/command" || :
-        if [ -n "$_clai_pending" ]; then
-          if history -s -- "$_clai_pending"; then
-            printf '\nCLAI: press Up to review the command, then Enter to run it.\n'
-          else
-            printf '\nCLAI: copy this command for review:\n%%s\n' "$_clai_pending"
-          fi
-          _clai_status=0
-        fi
       fi
-      if [ "$_clai_status" -ne 0 ]; then
+      if [ -n "$_clai_pending" ]; then
+        if history -s -- "$_clai_pending"; then
+          printf '\nCLAI: press Up to review the command, then Enter to run it.\n'
+        else
+          printf '\nCLAI: copy this command for review:\n%%s\n' "$_clai_pending"
+        fi
+        if [ "$_clai_status" -eq %d ]; then _clai_status=0; else _clai_status=1; fi
+      else
+        _clai_status=1
         printf '\nCLAI: no valid handoff command was returned; copy the proposed command manually.\n' >&2
       fi
     fi
@@ -66,7 +65,7 @@ func Init(shell, name, executable string) (string, error) {
   fi
   return "$_clai_status"
 }
-alias %s=%s`, helper, Quote(executable), HandoffExitCode, name, Quote("_CLAI_SHELL_FLAGS=$-; set -f; "+helper)), nil
+alias %s=%s`, helper, Quote(executable), HandoffExitCode, UnverifiedHandoffExitCode, HandoffExitCode, name, Quote("_CLAI_SHELL_FLAGS=$-; set -f; "+helper)), nil
 	case "zsh":
 		helper := "_clai_terminal"
 		if name != "clai" {
@@ -83,17 +82,16 @@ alias %s=%s`, helper, Quote(executable), HandoffExitCode, name, Quote("_CLAI_SHE
     _clai_status=$?
   fi
   if [[ -n "$_clai_handoff_dir" ]]; then
-    if [[ $_clai_status -eq %d ]]; then
-      _clai_status=1
+    if [[ $_clai_status -eq %d || $_clai_status -eq %d ]]; then
       if [[ -f "$_clai_handoff_dir/command" && ! -L "$_clai_handoff_dir/command" ]]; then
         IFS= read -r _clai_pending < "$_clai_handoff_dir/command" || :
-        if [[ -n "$_clai_pending" ]]; then
-          print -rz -- "$_clai_pending"
-          print -r -- 'CLAI: review the command at your next prompt; Enter runs it.'
-          _clai_status=0
-        fi
       fi
-      if [[ $_clai_status -ne 0 ]]; then
+      if [[ -n "$_clai_pending" ]]; then
+        print -rz -- "$_clai_pending"
+        print -r -- 'CLAI: review the command at your next prompt; Enter runs it.'
+        if [[ $_clai_status -eq %d ]]; then _clai_status=0; else _clai_status=1; fi
+      else
+        _clai_status=1
         print -ru2 -- 'CLAI: no valid handoff command was returned; copy the proposed command manually.'
       fi
     fi
@@ -102,7 +100,7 @@ alias %s=%s`, helper, Quote(executable), HandoffExitCode, name, Quote("_CLAI_SHE
   fi
   return "$_clai_status"
 }
-alias %s=%s`, helper, Quote(executable), HandoffExitCode, name, Quote("noglob "+helper)), nil
+alias %s=%s`, helper, Quote(executable), HandoffExitCode, UnverifiedHandoffExitCode, HandoffExitCode, name, Quote("noglob "+helper)), nil
 	case "pwsh", "powershell":
 		return fmt.Sprintf("Set-Alias -Name %s -Value %s -Scope Global", PowerShellQuote(name), PowerShellQuote(executable)), nil
 	default:

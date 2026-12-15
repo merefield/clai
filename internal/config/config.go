@@ -13,6 +13,7 @@ import (
 )
 
 const defaultModel = "gpt-6-luna"
+const defaultAgentMaxActions = 10
 
 const defaultText = `key=
 
@@ -33,6 +34,7 @@ use_tools=false
 project_files_enabled=true
 agent_auto_offer=true
 agent_appetite=0
+agent_max_actions=10
 share_command_results=false
 result_lines=20
 confirm_dangerous_commands=true
@@ -72,6 +74,7 @@ type Config struct {
 	ProjectFilesEnabled      bool
 	AgentAutoOffer           bool
 	AgentAppetite            int
+	AgentMaxActions          int
 	ShareCommandResults      bool
 	ResultLines              int
 	ConfirmDangerousCommands bool
@@ -193,6 +196,10 @@ func (c *Config) refresh() {
 	c.AgentAppetite = intValue(c.values["agent_appetite"], 0, 0)
 	if c.AgentAppetite != 1 {
 		c.AgentAppetite = 0
+	}
+	c.AgentMaxActions = intValue(strings.TrimSpace(c.values["agent_max_actions"]), defaultAgentMaxActions, 1)
+	if c.AgentMaxActions > 50 {
+		c.AgentMaxActions = defaultAgentMaxActions
 	}
 	c.ShareCommandResults = boolValue(c.values["share_command_results"], false)
 	c.ResultLines = intValue(c.values["result_lines"], 20, 1)

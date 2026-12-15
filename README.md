@@ -29,7 +29,7 @@ clai how much is 3 times pi
 - Persistent conversation history with configurable retention
 - [Privacy and risk controls](#privacy-and-risk) for file access, command approvals, output sharing and history
 - [Read-only project questions](#ask-about-a-project) with permission to list, search and read files for one request
-- [Agent mode](#run-a-multi-step-task) for a single task with up to ten actions under your command risk policy
+- [Agent mode](#run-a-multi-step-task) for one task under your command risk policy, with a configurable action limit
 - Hot-loaded MCP tool servers exposed through provider function calling
 - A standalone Go Wikipedia server that doubles as a copyable plugin tutorial
 - Shell integration for unquoted `*` and `?` in Bash and zsh
@@ -264,7 +264,53 @@ The project reader asks separately for permission to share files under the displ
 
 ![CLAI reads README.md, asks before running make build, checks the executable's version and gives startup instructions.](docs/assets/agent-terminal.png)
 
-Each task allows up to ten actions. Decline a command or press Ctrl+C to stop. See [agent mode safeguards](#agent-mode-safeguards) and [what gets saved](#history-and-command-result-sharing) before allowing automatic execution.
+CLAI allows ten actions per task by default. To allow up to 15, add this line to `~/.config/clai.cfg`.
+
+```ini
+agent_max_actions=15
+```
+
+Choose a whole number from 1 to 50. Higher limits can increase API costs and the amount of output shared. The limit applies to explicit and automatically offered tasks. It leaves command approvals and the separate eight-call project reader limit unchanged. Decline a command or press Ctrl+C to stop. See [agent mode safeguards](#agent-mode-safeguards) and [what gets saved](#history-and-command-result-sharing).
+
+### Verify an agent task with your own command
+
+Use `--check` when you know which command should decide whether the result passes. For example, ask CLAI to fix a parser test and use the full Go test suite as the final check.
+
+```bash
+clai --agent --check 'go test ./...' 'Fix the failing parser test'
+clai agent --check 'test -x ./bin/app' 'Build the application'
+```
+
+Supply one Bash command as a quoted argument **before the task**. Run either form from a terminal. Automatic agent offers and the interactive `/agent` prompt do not set a check. To mention the flag literally in an agent task, quote the whole task (`clai --agent 'Explain git diff --check'`) or use `clai --agent -- Explain git diff --check`.
+
+Run the check in the foreground. Bash can return zero after starting a background job even if that job later fails. CLAI rejects comment-only checks and obvious trailing background jobs such as `go test ./... &`. If you need a background job, finish with `wait "$!"` to return its exit status. For a script, make sure the script itself returns the status you want to test.
+
+CLAI checks the Bash syntax locally before starting work. After a normal agent summary, it shows your exact command for approval. Press `y` to run it once in the original working directory, `c` to copy it or Enter to decline. You can also use `t` to return to your shell. CLAI offers no edits or automatic repairs for this command.
+
+The check is separate from the agent's actions and always requires your approval. Without a risk auditor, the [red-command safeguards](#agent-mode-safeguards) apply, so the default prompts look like this.
+
+```text
+  Verification
+   go test ./...
+  DANGER ZONE:
+
+  › run verification? [y/c/t/N] (c: copy, t: return to shell): y
+  › danger zone command, are you sure? [y/c/N] (c: copy): y
+
+  Verification · Failed (exit 1)
+```
+
+CLAI prints the last line from the actual result, even if the agent reports success. A pass means the command returned zero. Choose a check that covers the outcome you care about.
+
+| Verdict | Meaning |
+| --- | --- |
+| **Passed (exit 0)** | The check completed successfully. |
+| **Failed (exit N)** | Bash ran the check and returned a non-zero status. |
+| **Not run** | You declined, handed off to your shell or the task stopped before verification, including at the action limit. |
+| **Interrupted** or **Could not start** | CLAI could not obtain a completed result. |
+| **Could not complete** | A local error occurred after launch, such as a failed output stream. The command may have run. |
+
+With `--check`, status `0` means the check passed. A failed or unverified task returns `1`. A [shell handoff](#commands-that-need-a-full-terminal) still queues the command for review, but the Bash and zsh integrations return `1` so a following `&&` command cannot run on the strength of an unverified task. Refresh older shell integrations after upgrading. A failed check ends the task immediately. CLAI does not ask the model to interpret it, retry it or make further changes.
 
 ### Markdown responses
 
@@ -296,6 +342,7 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 | `clai --project <question>` | Grant read-only project access for one question, including when input is redirected. |
 | `clai --execute <request>` | Request a command directly, bypassing intent routing. Syntax checks, risk auditing, and approval still apply. |
 | `clai --agent <task>` or `clai agent <task>` | Work through one task in a terminal. Use `/agent <task>` inside an interactive session. |
+| `clai --agent --check '<command>' <task>` | [Verify the result](#verify-an-agent-task-with-your-own-command) with one user-supplied Bash command after the summary. |
 | `clai copy` | Copy the command or shell example from the latest recorded request. |
 | `clai --show-history` | Render persisted conversation history. |
 | `clai --show-history --verbose` | Include full stored command stdout and stderr. |
@@ -442,7 +489,7 @@ The main model is the one configured with `api` and `model`. Check the endpoint 
 | A normal model request | Your request, conversation history, prompt instructions, OS and architecture, username, home directory, locale, config and history paths. `expose_current_dir=true` also sends the working directory. Turning it off removes that field, though paths can still appear elsewhere. |
 | Local context is enabled | Applicable [AGENTS.md](#agentsmd-guidance) text, a [skill](#agent-skills) index, active skill instructions and requested references. These can be sent **before any project access prompt**. `skills_auto_activate=false` requires explicit selection. Use `skills_enabled=false` to omit the index too. |
 | You grant [project access](#ask-about-a-project) | File names, search matches and text excerpts from the project root for this request. The reader skips hidden files, symlinks and common credential files. Git ignore rules do not control access. |
-| A command fails the local syntax check | The proposed command and a Bash diagnostic for one repair attempt. If you filled in placeholders, CLAI uses the original template and a diagnostic for that template or a generic explanation. |
+| A model proposal fails the local syntax check | The proposed command and a Bash diagnostic for one repair attempt. If you filled in placeholders, CLAI uses the original template and a diagnostic for that template or a generic explanation. |
 | You enable ordinary result sharing or approve an agent task | The command that ran, including edits and filled values, its edit flag, exit code and the tail of stdout and stderr. See [output limits and history](#history-and-command-result-sharing). |
 | You answer `y` to `examine error?` | The command and captured stderr become a new request, even with `share_command_results=false`. This can include up to 256 KiB of stderr. The shorter `result_lines` limit does not apply. |
 | You enable [external MCP tools](#hot-loaded-tools) | The provider can receive tool descriptions, arguments and results. Tool servers can receive arguments and contact their own services. They run separately from Bash approvals. Leave `use_tools=false` unless you trust the servers. |
@@ -491,7 +538,8 @@ Even with `agent_appetite=1` and `risk_appetite=2`, a task can run green and amb
 
 - **One task at a time.** An explicit agent request asks before contacting the model by default. An automatic offer follows the initial routing decision. CLAI discards any command in that decision. Only `agent_appetite=1` skips task consent. Project reads still require separate permission. External MCP calls are disabled during the task.
 - **Every command is checked.** Each step starts a fresh Bash process in the original directory. Edits get another syntax check and, when configured, another audit. Without System One, an edited agent command is treated as red. The next step sees the approved edit and its final risk.
-- **Ten actions at most.** Each proposal, syntax repair and individual tool call counts. CLAI can spend one action checking for a missed initial file read. A file tool name in the command field cannot grant a read. At the limit CLAI requests a summary with tools and execution disabled. It blocks duplicate reads between commands and requires approval for repeated commands without new evidence.
+- **Your final check always requires approval.** Neither appetite setting can authorise `--check`. System One receives the command for risk review when configured. An audit error blocks the check. Without an auditor or with low confidence, CLAI uses red-command approval because there is no risk label from the main model. The usual `confirm_dangerous_commands` setting controls the second prompt.
+- **Action limit.** Each command proposal, syntax repair and individual tool call counts towards `agent_max_actions`. CLAI can spend one action checking for a missed initial file read. A file tool name in the command field cannot grant a read. At the limit CLAI requests a summary with tools and execution disabled. It blocks duplicate reads between commands and requires approval for repeated commands without new evidence.
 - **Recursion checks.** Agent mode rejects direct calls to CLAI in Bash command positions. Before execution, Linux and macOS register a temporary file lock and Windows registers a named event. This lets ordinary and agent requests detect a live CLAI ancestor, even with a renamed binary or cleared environment. Registration failure blocks execution. Detection depends on the operating system exposing the parent processes.
 - **Stopping.** Declining, handing off to the shell or pressing Ctrl+C ends the task. On Unix, Ctrl+C gives the foreground group 500 ms to clean up before SIGTERM and another 250 ms before SIGKILL. Detached processes may survive. Stopping cannot undo changes already made.
 
@@ -503,7 +551,7 @@ CLAI saves the conversation locally and can include it in later requests, even i
 | --- | --- |
 | Ordinary command, `share_command_results=false` (default) | CLAI saves the request and proposal, including filled values, even when declined. An edit can be saved for `clai copy`. CLAI skips automatic output sharing. Choosing `examine error` is a separate request. |
 | Ordinary command, `share_command_results=true` | CLAI saves bounded results from successful and failed commands. It requests and saves a separate interpretation with tools and execution disabled. A terminal handoff skips interpretation. |
-| [Agent task](#run-a-multi-step-task) | Agent consent allows bounded results to inform the next step regardless of `share_command_results`. Only the request and final answer enter saved history. The answer may quote files, commands or output. |
+| [Agent task](#run-a-multi-step-task) | Agent consent allows bounded results to inform the next step regardless of `share_command_results`. Only the request and final answer enter saved history. The answer may quote files, commands or output. CLAI keeps the [final check](#verify-an-agent-task-with-your-own-command), its output and its verdict out of the main model's requests and CLAI history. Your shell may still record the command line. |
 | File and tool calls | Raw project reads, expanded guidance and skill reference text stay out of saved history. Ordinary external MCP calls and results can persist. Answers may quote any of these sources. |
 
 The terminal shows live stdout and stderr. CLAI captures up to the last 256 KiB of each. For interpretation and agent steps it sends the last `result_lines` lines (default `20`), capped at **64 KiB per stream**. A single long line is capped too.
@@ -847,6 +895,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `project_files_enabled` | `true` | Allow CLAI to request permission to read project files and accept `--project` for one question. |
 | `agent_auto_offer` | `true` | Recognise multi-step actions in ordinary terminal requests. Set to `false` for explicit agent requests only. |
 | `agent_appetite` | `0` | `0` asks before starting agent mode and sharing task results. `1` preauthorises both. Other values fall back to `0`. Command risk policy and file permissions still apply. |
+| `agent_max_actions` | `10` | Maximum actions per agent task. Accepts integers from 1 to 50. Missing or invalid settings fall back to 10. |
 | `share_command_results` | `false` | Send bounded results from ordinary commands for interpretation and retain them for later context. Agent mode uses its own sharing policy. |
 | `result_lines` | `20` | Recent lines per stdout and stderr stream for ordinary result sharing and agent steps. Each stream is capped at 64 KiB. |
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/merefield/clai/internal/guidance"
@@ -133,34 +134,69 @@ func (a *Application) runInternalTool(ctx context.Context, call model.ToolCall) 
 	return a.requestContext.internal.Execute(ctx, call.Function.Name, call.Function.Arguments)
 }
 
-func parseRequestOptions(args []string) ([]string, []string, string, error) {
-	selected := []string{}
-	kind := ""
+type requestOptions struct {
+	kind   string
+	skills []string
+	check  *agentCheck
+}
+
+func isCheckOption(arg string) bool {
+	return arg == "--check" || strings.HasPrefix(arg, "--check=")
+}
+
+func parseRequestOptions(args []string) ([]string, requestOptions, error) {
+	var opts requestOptions
 	if len(args) > 0 && args[0] == "agent" {
-		kind, args = "agent", args[1:]
+		opts.kind, args = "agent", args[1:]
 	}
+options:
 	for len(args) > 0 {
-		switch args[0] {
-		case "--skill":
-			if len(args) < 2 || strings.HasPrefix(args[1], "--") || len(selected) >= 8 {
-				return nil, nil, "", fmt.Errorf("usage: clai [--skill NAME] [--question|--project|--execute|--agent] <request>; at most eight skills")
+		arg := args[0]
+		switch {
+		case arg == "--skill":
+			if len(args) < 2 || strings.HasPrefix(args[1], "--") || len(opts.skills) >= 8 {
+				return nil, opts, fmt.Errorf("usage: clai [--skill NAME] [--question|--project|--execute|--agent] <request>; at most eight skills")
 			}
-			selected = append(selected, args[1])
+			opts.skills = append(opts.skills, args[1])
 			args = args[2:]
-		case "--question", "--project", "--execute", "--agent":
-			next := strings.TrimPrefix(args[0], "--")
-			if (kind == "question" && next == "project") || (kind == "project" && next == "question") {
-				next = "project"
-			} else if kind != "" && kind != next {
-				return nil, nil, "", fmt.Errorf("--%s cannot be combined with --%s", kind, next)
+		case isCheckOption(arg):
+			if opts.check != nil {
+				return nil, opts, fmt.Errorf("only one --check command is allowed per agent task")
 			}
-			kind = next
+			command, inline := strings.CutPrefix(arg, "--check=")
 			args = args[1:]
-		case "--":
-			return args[1:], selected, kind, nil
+			if !inline {
+				if len(args) == 0 || strings.HasPrefix(args[0], "--") {
+					return nil, opts, fmt.Errorf("--check requires a quoted Bash command")
+				}
+				command, args = args[0], args[1:]
+			}
+			if strings.TrimSpace(command) == "" {
+				return nil, opts, fmt.Errorf("--check requires a non-empty Bash command")
+			}
+			opts.check = &agentCheck{command: command}
+		case arg == "--question" || arg == "--project" || arg == "--execute" || arg == "--agent":
+			next := strings.TrimPrefix(arg, "--")
+			if (opts.kind == "question" && next == "project") || (opts.kind == "project" && next == "question") {
+				next = "project"
+			} else if opts.kind != "" && opts.kind != next {
+				return nil, opts, fmt.Errorf("--%s cannot be combined with --%s", opts.kind, next)
+			}
+			opts.kind = next
+			args = args[1:]
+		case arg == "--":
+			args = args[1:]
+			break options
 		default:
-			return args, selected, kind, nil
+			// A misplaced check must not become model input or saved task text.
+			if opts.kind == "agent" && slices.ContainsFunc(args, isCheckOption) {
+				return nil, opts, fmt.Errorf("put --check before the agent task, or use -- before the task for literal text")
+			}
+			break options
 		}
 	}
-	return args, selected, kind, nil
+	if opts.check != nil && (opts.kind != "agent" || strings.TrimSpace(strings.Join(args, " ")) == "") {
+		return nil, opts, fmt.Errorf("usage: clai --agent --check '<command>' <task>")
+	}
+	return args, opts, nil
 }

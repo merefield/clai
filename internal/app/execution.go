@@ -10,10 +10,15 @@ import (
 	"github.com/merefield/clai/internal/runner"
 )
 
-// Both workflows use this gate. Edits update the caller's proposal so the
+type commandReview struct {
+	forceConfirm bool
+	verification bool // Always require approval and preserve the exact command.
+}
+
+// All command paths use this gate. Edits update the caller's proposal so the
 // agent sees the reviewed command and risk, without any discarded values.
 // A nil result (handoff, refusal, interruption or EOF) must end the task.
-func (a *Application) reviewAndRun(ctx context.Context, query string, reply *model.Reply, forceConfirm bool) (*model.CommandResult, error) {
+func (a *Application) reviewAndRun(ctx context.Context, query string, reply *model.Reply, review commandReview) (*model.CommandResult, error) {
 	agent := a.requestContext != nil && a.requestContext.agent != nil
 	edited := false
 	for {
@@ -23,10 +28,14 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 		if runner.TerminalCommand(reply.Command) {
 			return nil, a.offerTerminal(ctx, reply.Command, false)
 		}
-		if !edited && !forceConfirm && !RequiresConfirmation(reply.Risk, a.Config.RiskAppetite) {
+		if !review.verification && !edited && !review.forceConfirm && !RequiresConfirmation(reply.Risk, a.Config.RiskAppetite) {
 			break
 		}
-		choice, err := a.commandChoice(ctx, "execute command? [y/e/c/t/N] (c: copy, t: return to shell): ", reply.Command)
+		prompt := "execute command? [y/e/c/t/N] (c: copy, t: return to shell): "
+		if review.verification {
+			prompt = "run verification? [y/c/t/N] (c: copy, t: return to shell): "
+		}
+		choice, err := a.commandChoice(ctx, prompt, reply.Command)
 		if errors.Is(err, io.EOF) {
 			a.UI.Cancel()
 			return nil, nil
@@ -38,6 +47,10 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 		case "t":
 			return nil, a.handoffCommand(reply.Command)
 		case "e":
+			if review.verification {
+				a.UI.Info("The verification command is fixed by --check. Run a new task to change it.")
+				return nil, nil
+			}
 			value, err := a.UI.PromptContext(ctx, "edit command ["+reply.Command+"]: ")
 			if errors.Is(err, io.EOF) {
 				a.UI.Cancel()
@@ -63,7 +76,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 				}
 				reply.Command = value
 				if agent {
-					if err := checkAgentCommand(value); err != nil {
+					if _, err := checkAgentCommand(value); err != nil {
 						return nil, err
 					}
 					// A changed command has no fresh provider risk label. Keep
@@ -72,7 +85,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 					if a.SystemOne == nil {
 						reply.Risk = model.RiskDanger
 					}
-					forceConfirm, err = a.auditRisk(ctx, query, reply)
+					review.forceConfirm, err = a.auditRisk(ctx, query, reply)
 					if err != nil {
 						return nil, err
 					}
@@ -88,7 +101,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 			a.UI.Cancel()
 			return nil, nil
 		}
-		if (reply.Risk == model.RiskDanger || (forceConfirm && edited)) && a.Config.ConfirmDangerousCommands {
+		if (reply.Risk == model.RiskDanger || (review.forceConfirm && edited)) && a.Config.ConfirmDangerousCommands {
 			confirm, err := a.commandChoice(ctx, "danger zone command, are you sure? [y/c/N] (c: copy): ", reply.Command)
 			if errors.Is(err, io.EOF) {
 				a.UI.Cancel()
@@ -126,6 +139,10 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{
 		Edited: edited, Agent: agent, BeforeOutput: a.UI.CommandOutput(),
 	})
+	if review.verification {
+		// Preserve interruptions and launch failures for the final verdict.
+		return &result, ctx.Err()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

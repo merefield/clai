@@ -39,7 +39,7 @@ func agentFixture(t *testing.T, input string, responses ...provider.Response) (*
 	a.UI = ui.New(strings.NewReader(input), out, out, true)
 	c := &fakeClient{responses: responses}
 	a.Client = c
-	a.requestContext = &requestContext{agent: newAgentTask()}
+	a.requestContext = &requestContext{agent: newAgentTask(a.Config.AgentMaxActions)}
 	a.History.AppendText("user", agentGoal)
 	a.Config.Set("risk_appetite", "1")
 	return a, c, a.Runner.(*fakeRunner), out
@@ -249,7 +249,8 @@ func TestAgentLoopsAreBounded(t *testing.T) {
 	for _, unsafeSummary := range []bool{false, true} {
 		t.Run(fmt.Sprint(unsafeSummary), func(t *testing.T) {
 			a, c, r, out := agentFixture(t, "")
-			for i := 0; i < maxAgentActions; i++ {
+			limit := a.Config.AgentMaxActions
+			for i := 0; i < limit; i++ {
 				c.responses = append(c.responses, step(fmt.Sprintf("printf %d", i), model.RiskNone))
 			}
 			last := summary()
@@ -258,10 +259,10 @@ func TestAgentLoopsAreBounded(t *testing.T) {
 			}
 			c.responses = append(c.responses, last)
 			err := runTask(t, a)
-			if (err != nil) != unsafeSummary || len(c.requests) != maxAgentActions+1 || len(r.calls) != maxAgentActions || strings.Contains(out.String(), "printf forbidden") || !strings.Contains(out.String(), "10-action limit") {
+			if (err != nil) != unsafeSummary || len(c.requests) != limit+1 || len(r.calls) != limit || strings.Contains(out.String(), "printf forbidden") || !strings.Contains(out.String(), "10-action limit") {
 				t.Fatalf("err %v calls %d requests %d output %s", err, len(r.calls), len(c.requests), out)
 			}
-			final := c.requests[maxAgentActions]
+			final := c.requests[limit]
 			if len(final.Tools) != 0 || !strings.Contains(requestText(final), "action limit has been reached") {
 				t.Fatal("limit did not disable actions")
 			}
@@ -281,11 +282,11 @@ func TestAgentFinalReadUsesRemainingBudgetAndToolContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.requestContext.Close()
-	a.requestContext.agent.actions = maxAgentActions - len(calls)
+	a.requestContext.agent = newAgentTask(len(calls))
 	if err := runTask(t, a); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.requests) != 2 || len(r.calls) > 0 || !strings.Contains(out.String(), "Agent action 9/10") || !strings.Contains(out.String(), "Agent action 10/10") {
+	if len(c.requests) != 2 || len(r.calls) > 0 || !strings.Contains(out.String(), "Agent action 1/2") || !strings.Contains(out.String(), "Agent action 2/2") {
 		t.Fatalf("wrong actions or counts: %s", out)
 	}
 	last := c.requests[1]
@@ -363,7 +364,7 @@ func TestAgentRepetitionRequiresEvidenceOrConfirmation(t *testing.T) {
 func TestAgentSyntaxRepairConsumesAnAction(t *testing.T) {
 	for _, remaining := range []int{1, 2} {
 		a, c, r, out := agentFixture(t, "", step("if true", model.RiskNone))
-		a.requestContext.agent.actions = maxAgentActions - remaining
+		a.requestContext.agent = newAgentTask(remaining)
 		r.check = func(command string) (string, error) {
 			if command == "if true" {
 				return "unexpected EOF", nil
@@ -378,7 +379,7 @@ func TestAgentSyntaxRepairConsumesAnAction(t *testing.T) {
 			t.Fatal(err)
 		}
 		last := c.requests[len(c.requests)-1]
-		if len(c.requests) != remaining+1 || len(r.calls) != remaining-1 || a.requestContext.agent.actions != maxAgentActions || len(last.Tools) != 0 || !strings.Contains(out.String(), "10-action limit") {
+		if len(c.requests) != remaining+1 || len(r.calls) != remaining-1 || a.requestContext.agent.remaining() != 0 || len(last.Tools) != 0 || !strings.Contains(out.String(), fmt.Sprintf("%d-action limit", remaining)) {
 			t.Fatalf("budget %d: %v / %s", remaining, r.calls, out)
 		}
 		if remaining == 1 && !strings.Contains(requestText(last), "no action left for a repair") {
@@ -419,13 +420,13 @@ func TestAgentCancellationAndToolLimits(t *testing.T) {
 	if err := a.runAgent(ctx, agentGoal, a.requestContext.agent); !errors.Is(err, context.Canceled) || len(c.requests) > 0 || len(r.calls) > 0 {
 		t.Fatalf("cancelled task advanced: %v", err)
 	}
-	task := newAgentTask()
+	task := newAgentTask(10)
 	task.actions = 9
 	read := projectCall(projectfiles.Read, `{"path":"README.md"}`)
 	if err := task.reserveReads([]model.ToolCall{read, read}); err == nil || task.actions != 9 {
 		t.Fatal("batch exceeded budget")
 	}
-	task = newAgentTask()
+	task = newAgentTask(10)
 	search := projectCall(projectfiles.Search, `{"path":".","query":"test"}`)
 	retry := projectCall(projectfiles.Search, `{ "query":"test", "path":"." }`)
 	if err := task.reserveReads([]model.ToolCall{read, search}); err != nil || task.actions != 2 {
@@ -451,12 +452,12 @@ func TestAgentOptionBoundaries(t *testing.T) {
 	if err := a.Run(t.Context(), []string{"agent", "show files"}); !errors.Is(err, errAgentTerminal) || strings.Contains(out.String(), "API key:") {
 		t.Fatalf("piped agent request entered setup: %v / %s", err, out)
 	}
-	args, selected, kind, err := parseRequestOptions([]string{"agent", "--skill", "demo", "review", "docs"})
-	if err != nil || kind != "agent" || !slices.Equal(selected, []string{"demo"}) || !slices.Equal(args, []string{"review", "docs"}) {
-		t.Fatalf("parse %v %v %s %v", args, selected, kind, err)
+	args, opts, err := parseRequestOptions([]string{"agent", "--skill", "demo", "review", "docs"})
+	if err != nil || opts.kind != "agent" || !slices.Equal(opts.skills, []string{"demo"}) || !slices.Equal(args, []string{"review", "docs"}) {
+		t.Fatalf("parse %v %v %v", args, opts, err)
 	}
-	args, _, kind, err = parseRequestOptions([]string{"--", "agent", "questions"})
-	if err != nil || kind != "" || !slices.Equal(args, []string{"agent", "questions"}) {
+	args, opts, err = parseRequestOptions([]string{"--", "agent", "questions"})
+	if err != nil || opts.kind != "" || !slices.Equal(args, []string{"agent", "questions"}) {
 		t.Fatal("literal agent prompt incorrectly selected agent mode")
 	}
 }

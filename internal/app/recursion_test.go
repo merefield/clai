@@ -12,7 +12,7 @@ func TestRecursionPreflightUsesBashCommandPositions(t *testing.T) {
 		"echo 'run this; clai config --help'", "echo ignored # clai",
 		"sudo -u clai id", "exec -a clai printf ok",
 	} {
-		if invokesCLAI(command) {
+		if _, err := checkAgentCommand(command); err != nil {
 			t.Errorf("blocked data or a lookup in %q", command)
 		}
 	}
@@ -22,7 +22,7 @@ func TestRecursionPreflightUsesBashCommandPositions(t *testing.T) {
 		"X=1 command -- 'clai' test", "sudo -u root env -C /tmp \"/opt/dir with spaces/clai\" test",
 		"echo \"$(clai example)\"", "true | clai.exe task", "echo a; cl'ai' request",
 	} {
-		if !invokesCLAI(command) {
+		if _, err := checkAgentCommand(command); err == nil {
 			t.Errorf("missed a nested invocation in %q", command)
 		}
 	}
