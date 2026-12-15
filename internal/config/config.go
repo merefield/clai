@@ -23,7 +23,7 @@ max_history_turns=10
 api=https://api.openai.com/v1/chat/completions
 model=` + defaultModel + `
 json_mode=false
-temp=0.1
+temp=
 tokens=500
 reasoning=
 system_one_key=
@@ -62,7 +62,7 @@ type Config struct {
 	API                      string
 	Model                    string
 	JSONMode                 bool
-	Temperature              float64
+	Temperature              *float64 // nil lets the provider choose. Zero is an explicit setting.
 	Tokens                   int
 	Reasoning                string
 	SystemOneKey             string
@@ -178,7 +178,10 @@ func (c *Config) refresh() {
 	}
 	c.Model = stringValue(c.values["model"], modelFallback)
 	c.JSONMode = boolValue(c.values["json_mode"], false)
-	c.Temperature = floatValue(c.values["temp"], 0.1)
+	c.Temperature = nil
+	if value := strings.TrimSpace(c.values["temp"]); value != "" {
+		c.Temperature = new(floatValue(value, 0.1))
+	}
 	c.Tokens = intValue(c.values["tokens"], 500, 1)
 	c.Reasoning = c.values["reasoning"]
 	c.SystemOneKey = c.values["system_one_key"]

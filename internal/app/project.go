@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/merefield/clai/internal/config"
 	"github.com/merefield/clai/internal/guidance"
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/projectfiles"
@@ -61,6 +62,9 @@ func (a *Application) prepareProject(kind string, explicit bool) error {
 			return errors.New("project reading is disabled by project_files_enabled=false")
 		}
 		if !a.Client.SupportsTools() {
+			if config.IsOpenAIEndpoint(a.Config.API) {
+				return errors.New("this OpenAI model needs the Responses API for project file tools. Set api=https://api.openai.com/v1/responses in your CLAI config")
+			}
 			return errors.New("this provider does not support project file tools")
 		}
 	} else if (kind != "auto" && kind != "question" && kind != "agent") || !a.Config.ProjectFilesEnabled || !a.UI.Interactive() || !a.Client.SupportsTools() {

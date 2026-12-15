@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,13 @@ func Detect(endpoint string) Kind {
 }
 
 func (c *HTTPClient) SupportsTools() bool {
-	return c.kind == OpenAI || c.kind == Generic
+	return c.kind == Generic || (c.kind == OpenAI && (!c.isGPT62() || isResponses(c.config.API)))
+}
+
+func (c *HTTPClient) addTemperature(params map[string]any) {
+	if temp := c.config.Temperature; temp != nil {
+		params["temperature"] = *temp
+	}
 }
 
 func (c *HTTPClient) Complete(ctx context.Context, input Request) (Response, error) {
@@ -137,15 +144,17 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 	}
 	payload := map[string]any{"model": c.config.Model, "messages": input.Messages}
 	ollama := isOllama(c.config.API)
-	luna := c.isOpenAILuna()
-	effort := c.config.Reasoning
+	luna := c.isOpenAIModel("gpt-6-luna")
+	effort := c.reasoningEffort()
 	if luna && effort == "" {
 		effort = "none"
 	}
 	if ollama {
 		payload["messages"] = ollamaMessages(input.Messages)
 		payload["stream"] = false
-		payload["options"] = map[string]any{"num_predict": c.config.Tokens, "temperature": c.config.Temperature}
+		options := map[string]any{"num_predict": c.config.Tokens}
+		c.addTemperature(options)
+		payload["options"] = options
 		if c.config.JSONMode || c.config.Reasoning != "" {
 			payload["format"] = "json"
 		}
@@ -153,8 +162,14 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 			payload["think"] = true
 		}
 	} else {
-		if !luna || effort == "none" {
-			payload["temperature"] = c.config.Temperature
+		if c.isGPT62() {
+			// History can contain tool exchanges from a previous model.
+			// Keep the conversation intact for endpoints that support them.
+			payload["messages"] = slices.DeleteFunc(slices.Clone(input.Messages), func(m model.Message) bool {
+				return m.Role == "tool" || len(m.ToolCalls) != 0
+			})
+		} else if !luna || effort == "none" {
+			c.addTemperature(payload)
 		}
 		payload["max_completion_tokens"] = c.config.Tokens
 		if c.config.JSONMode {
@@ -164,11 +179,11 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 				payload["response_format"] = map[string]any{"type": "json_object"}
 			}
 		}
-		if effort != "" && isCompletions(c.config.API) && (c.kind != OpenAI || luna || isReasoningModel(c.config.Model)) {
+		if effort != "" && isCompletions(c.config.API) && (c.kind != OpenAI || c.isReasoningModel()) {
 			payload["reasoning_effort"] = effort
 		}
 	}
-	if len(input.Tools) > 0 {
+	if len(input.Tools) > 0 && c.SupportsTools() {
 		payload["tools"] = input.Tools
 		payload["tool_choice"] = "auto"
 	}
@@ -217,9 +232,9 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	if input.PreviousResponseID != "" {
 		payload["previous_response_id"] = input.PreviousResponseID
 	}
-	reasoningModel := isReasoningModel(c.config.Model) || c.isOpenAILuna()
+	reasoningModel := c.isReasoningModel()
 	if !reasoningModel {
-		payload["temperature"] = c.config.Temperature
+		c.addTemperature(payload)
 	}
 	if instructions != "" {
 		payload["instructions"] = instructions
@@ -227,8 +242,8 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	if c.config.JSONMode {
 		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": input.responseSchema()}}
 	}
-	if c.config.Reasoning != "" && reasoningModel {
-		payload["reasoning"] = map[string]any{"effort": c.config.Reasoning}
+	if effort := c.reasoningEffort(); effort != "" && reasoningModel {
+		payload["reasoning"] = map[string]any{"effort": effort}
 	}
 	if len(input.Tools) > 0 {
 		payload["tools"] = responsesTools(input.Tools)
@@ -237,9 +252,23 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 	return payload
 }
 
-func (c *HTTPClient) isOpenAILuna() bool {
+func (c *HTTPClient) isOpenAIModel(name string) bool {
 	model := strings.ToLower(c.config.Model)
-	return c.kind == OpenAI && (model == "gpt-6-luna" || strings.HasPrefix(model, "gpt-6-luna-"))
+	return c.kind == OpenAI && (model == name || strings.HasPrefix(model, name+"-"))
+}
+
+// Sol and Astra reject sampling overrides and require Responses for tool calls.
+// Restrict these rules to OpenAI's host. Other providers can reuse model names.
+func (c *HTTPClient) isGPT62() bool {
+	return c.isOpenAIModel("gpt-6.2-sol") || c.isOpenAIModel("gpt-6.2-astra")
+}
+
+func (c *HTTPClient) reasoningEffort() string {
+	effort := c.config.Reasoning
+	if c.isGPT62() && (effort == "none" || effort == "minimal") {
+		return "low"
+	}
+	return effort
 }
 
 func responsesInput(messages []model.Message, continuation bool) (string, []map[string]any) {
@@ -311,7 +340,8 @@ func responsesTools(tools []model.ToolDefinition) []model.ToolDefinition {
 
 func (c *HTTPClient) anthropicPayload(input Request) map[string]any {
 	system, messages := splitSystem(input.Messages, "assistant")
-	payload := map[string]any{"model": c.config.Model, "max_tokens": c.config.Tokens, "temperature": c.config.Temperature, "messages": messages}
+	payload := map[string]any{"model": c.config.Model, "max_tokens": c.config.Tokens, "messages": messages}
+	c.addTemperature(payload)
 	if system != "" {
 		payload["system"] = system
 	}
@@ -327,7 +357,8 @@ func (c *HTTPClient) geminiPayload(input Request) map[string]any {
 	for _, message := range messages {
 		contents = append(contents, map[string]any{"role": message.Role, "parts": []map[string]string{{"text": message.ContentText()}}})
 	}
-	generation := map[string]any{"maxOutputTokens": c.config.Tokens, "temperature": c.config.Temperature}
+	generation := map[string]any{"maxOutputTokens": c.config.Tokens}
+	c.addTemperature(generation)
 	if c.config.JSONMode {
 		generation["responseMimeType"] = "application/json"
 		generation["responseJsonSchema"] = input.responseSchema()
@@ -541,9 +572,10 @@ func isOllama(endpoint string) bool {
 	return strings.Contains(endpoint, "/api/chat")
 }
 
-func isReasoningModel(name string) bool {
-	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "o") || strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "codex")
+func (c *HTTPClient) isReasoningModel() bool {
+	name := strings.ToLower(c.config.Model)
+	return strings.HasPrefix(name, "o") || strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "codex") ||
+		c.isOpenAIModel("gpt-6-luna") || c.isGPT62()
 }
 
 func (input Request) responseSchema() map[string]any {

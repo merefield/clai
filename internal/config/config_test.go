@@ -46,6 +46,46 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	if !strings.Contains(string(contents), "use_tools=false\n") {
 		t.Fatalf("shipped config does not disable tools: %q", contents)
 	}
+	if cfg.Temperature != nil || !strings.Contains(string(contents), "\ntemp=\n") {
+		t.Fatal("the generated config should leave temperature blank")
+	}
+}
+
+func TestTemperatureSurvivesConfigChangesAndReload(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want *float64
+	}{
+		{"", nil},
+		{"temp=", nil},
+		{"temp=  \t", nil},
+		{"temp=0", new(0.0)},
+		{"temp= 0.25 ", new(0.25)},
+		{"temp=NaN", new(0.1)},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "clai.cfg")
+			if err := os.WriteFile(path, []byte("key=test\n"+tc.line+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Set("model", "gpt-6.2-sol")
+			if err := cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err = Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cfg.Temperature
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("temperature changed on save and reload for %q", tc.line)
+			}
+		})
+	}
 }
 
 func TestAgentAppetiteRequiresExplicitOptIn(t *testing.T) {
