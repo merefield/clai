@@ -25,6 +25,26 @@ func TestBashCapturesAndStreamsOutput(t *testing.T) {
 	}
 }
 
+func TestBeforeOutputRunsOnceAndStaysOutOfCapturedStreams(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Bash{Stdout: &stdout, Stderr: &stderr}
+	options := RunOptions{BeforeOutput: func() {
+		stdout.WriteString("header\n")
+	}}
+	if result := runner.Run(t.Context(), "true", options); result.ExitCode != 0 || stdout.Len() != 0 {
+		t.Fatalf("unexpected header for silent command: %+v, %q", result, stdout.String())
+	}
+	result := runner.Run(t.Context(), "printf out; printf err >&2", options)
+	if result.Stdout != "out" || result.Stderr != "err" || stdout.String() != "header\nout" || stderr.String() != "err" {
+		t.Fatalf("mixed live output and capture: %+v, %q, %q", result, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	result = runner.Run(t.Context(), "printf err >&2", options)
+	if result.Stdout != "" || result.Stderr != "err" || stdout.String() != "header\n" {
+		t.Fatalf("missing header for stderr-only command: %+v, %q", result, stdout.String())
+	}
+}
+
 func TestBashSharesRedirectedInputWithoutPromptReadAhead(t *testing.T) {
 	input, err := os.CreateTemp(t.TempDir(), "input")
 	if err != nil {

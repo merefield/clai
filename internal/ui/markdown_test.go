@@ -39,31 +39,58 @@ func TestResponseMarkdownFormatsProseAndPreservesCode(t *testing.T) {
 	}
 }
 
-func TestResponseProseDimmingPreservesMarkdownStyles(t *testing.T) {
+func TestCommandCommentaryRestoresColourAfterMarkdown(t *testing.T) {
 	c, output := markdownConsole(t, 72)
-	reply := model.Reply{Info: "Before **bold** and *italic* then `code` after."}
+	reply := model.Reply{Command: "pwd", Info: "Before **bold** and *italic* then `code` after."}
 	c.Reply(reply)
-	normal := output.String()
+	contrast := output.String()
 	output.Reset()
 	c.highContrast = false
 	c.Reply(reply)
-	dimmed := output.String()
-	faint := ansi.Style{}.Faint().String()
+	got := output.String()
+	note := accent(noteColor).String()
 	for _, span := range []string{
-		faint + "Before ",
-		ansi.Style{}.Bold().Styled("bold") + faint + " and ",
-		ansi.Style{}.Italic(true).Styled("italic") + faint + " then ",
-		ansi.Style{}.Reverse(true).Styled("code") + faint + " after.",
+		note + "│ Before ",
+		ansi.Style{}.Bold().Styled("bold") + note + " and ",
+		ansi.Style{}.Italic(true).Styled("italic") + note + " then ",
+		accent(actionColor).Bold().Styled("code") + note + " after.",
 	} {
-		if !strings.Contains(dimmed, span) {
-			t.Fatalf("missing styled span %q in %q", span, dimmed)
+		if !strings.Contains(got, span) {
+			t.Fatalf("missing styled span %q in %q", span, got)
 		}
 	}
-	if !strings.HasSuffix(dimmed, ansi.ResetStyle+"\n") {
-		t.Fatalf("dimmed style leaked beyond the response: %q", dimmed)
+	if !strings.HasSuffix(got, ansi.ResetStyle+"\n") {
+		t.Fatalf("colour leaked beyond the response: %q", got)
 	}
-	if strings.Contains(normal, faint) || ansi.Strip(normal) != ansi.Strip(dimmed) {
-		t.Fatalf("expected identical text with normal intensity in high contrast mode: %q, %q", normal, dimmed)
+	if strings.Contains(contrast, note) || !strings.Contains(contrast, ansi.Style{}.Reverse(true).Styled("code")) || ansi.Strip(contrast) != ansi.Strip(got) {
+		t.Fatalf("high contrast lost text or Markdown: %q, %q", contrast, got)
+	}
+}
+
+func TestGuidanceKeepsFullIntensityAndColoursMarkdown(t *testing.T) {
+	c, output := markdownConsole(t, 72)
+	c.highContrast = false
+	code := `printf '%s\n' '**literal**'`
+	c.Answer("Summary", "Built **one** target.\n\n## Launch\n\n```bash\n"+code+"\n```\n\n[Guide](https://example.org)")
+	got := output.String()
+	for _, want := range []string{
+		accent(answerColor).Bold().Styled("◆ Summary"),
+		ansi.Style{}.Bold().Styled("one"),
+		accent(answerColor).Bold().Styled("Launch"),
+		accent(actionColor).Styled(code),
+		accent(actionColor).Underline(true).Styled("https://example.org"),
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, ansi.Style{}.Faint().String()) || strings.Contains(got, "│ Built") {
+		t.Fatalf("final guidance used the commentary style: %q", got)
+	}
+	output.Reset()
+	c.Reply(model.Reply{Info: "## Start here\n\nRun it."})
+	if plain := ansi.Strip(output.String()); strings.Contains(plain, "◆ Answer") || !strings.Contains(plain, "▌ Start here") {
+		t.Fatalf("direct answer has redundant or missing heading: %q", plain)
 	}
 }
 

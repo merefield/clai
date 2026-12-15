@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/merefield/clai/internal/model"
@@ -34,6 +35,9 @@ type Runner interface {
 type RunOptions struct {
 	Edited bool
 	Agent  bool
+	// BeforeOutput runs once per non-silent command, before either stream
+	// reaches the terminal. The notice is never part of the captured result.
+	BeforeOutput func()
 }
 
 type Bash struct {
@@ -42,6 +46,15 @@ type Bash struct {
 	Stdin  *os.File
 	Stdout io.Writer
 	Stderr io.Writer
+}
+
+type outputNotice func()
+
+func (notify outputNotice) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		notify()
+	}
+	return len(p), nil
 }
 
 func (r Bash) Run(ctx context.Context, command string, options RunOptions) model.CommandResult {
@@ -55,6 +68,11 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 	}
 	cmd.Stdout = io.MultiWriter(writerOrDiscard(r.Stdout), stdout)
 	cmd.Stderr = io.MultiWriter(writerOrDiscard(r.Stderr), stderr)
+	if options.BeforeOutput != nil {
+		notice := outputNotice(sync.OnceFunc(options.BeforeOutput))
+		cmd.Stdout = io.MultiWriter(notice, cmd.Stdout)
+		cmd.Stderr = io.MultiWriter(notice, cmd.Stderr)
+	}
 	restore, err := prepareTerminal(cmd, r.Stdin)
 	if err != nil {
 		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited}

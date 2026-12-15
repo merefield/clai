@@ -187,11 +187,12 @@ clai read the readme and summarise how to run this application
 When the model requests a file for the first time, CLAI shows the project directory and provider host. Type `y` to allow project access for this request. Press Enter to cancel. For example, a project with a separate setup guide might produce this exchange.
 
 ```text
-  allow read-only project access? [y/N]: y
-  Read "README.md"
-  Searched "docs"
-  Read "docs/setup.md"
+  › allow read-only project access? [y/N]: y
+  ▸ Read "README.md"
+  ▸ Searched "docs"
+  ▸ Read "docs/setup.md"
 
+  ◆ Answer
   Run npm ci followed by npm run dev. The setup guide lists
   http://localhost:3000 as the development URL.
 ```
@@ -265,20 +266,14 @@ risk_appetite=0
 | `agent_appetite` | Whether to ask before entering agent mode and sharing bounded results. `0` asks and `1` starts automatically. |
 | `risk_appetite` | Which individual commands can run without approval. Red always requires approval. |
 
-Project file access still needs separate permission for the displayed root. Here is an example with `agent_appetite=0` and `risk_appetite=1`.
+Project file access still needs separate permission for the displayed root. In this example, `agent_appetite=0` asks before starting the task. With `risk_appetite=1`, CLAI asks before building the app and runs the read-only version check automatically.
 
 ```text
-allow agent mode and result sharing for this task? [y/N]: y
-allow read-only project access? [y/N]: y
-
-1/10   Read README.md          → The build target is make build
-2/10   test -x build/app       → Missing (exit 1)
-3/10   make build              → Amber, asks for approval
-       execute command? [y/e/c/t/N] (c: copy, t: return to shell): y
-4/10   test -x build/app       → Executable found (exit 0)
-
-       Built the application and verified that build/app is executable.
+  › allow agent mode and result sharing for this task? [y/N]: y
+  › allow read-only project access? [y/N]: y
 ```
+
+![CLAI reads README.md, asks before running make build, checks the executable's version and gives startup instructions.](docs/assets/agent-terminal.png)
 
 - **Command review.** Each proposed Bash command goes through the [usual syntax and risk checks](#command-safety-workflow), including the optional System One audit after any syntax repair. The assessment covers the command as a whole. CLAI cannot separately assess every instruction inside a script. The default `risk_appetite=0` asks every time. Level `1` auto-runs green commands and level `2` also auto-runs amber ones. Edits are checked and shown for fresh approval. Each step starts a new Bash process in the original directory, so `cd` and shell variables do not carry over.
 - **Stopping.** Decline a prompt or press Ctrl+C to stop. On Unix, Ctrl+C gives the foreground group half a second to clean up. CLAI then sends SIGTERM and waits another quarter of a second before forcing remaining processes in that group to stop. Processes that have detached from that group can survive. A shell handoff also ends the task. CLAI asks before repeating a command without new evidence and blocks duplicate reads between commands. External MCP calls are disabled throughout the task.
@@ -297,7 +292,9 @@ CLAI formats answers and command explanations as Markdown when standard output i
 clai --question "Compare git merge and git rebase in a short Markdown table"
 ```
 
-Rendering follows the current terminal width and uses your terminal's colors. CLAI dims response prose slightly by default. Set `hi_contrast=true` to use normal text intensity while keeping Markdown formatting. `NO_COLOR=1` keeps the formatted layout without ANSI styling. Very narrow terminals, `TERM=dumb`, and redirected output show the original Markdown. Oversized or unusually large table layouts also fall back to the original text.
+CLAI uses your terminal's palette and width. **▸** marks actions in cyan. A blue **│** separates the explanation from the command, whose green, amber or red color still indicates risk. **── Output** appears only when a command writes to stdout or stderr. **◆** marks the answer, interpretation or agent summary in magenta. Headings, links and code stand out in the response.
+
+Set `hi_contrast=true` to keep the terminal's default text color for prose, including commentary, while retaining Markdown emphasis. `NO_COLOR=1` keeps the labels and layout without ANSI styling. Very narrow terminals, `TERM=dumb`, and redirected output show the original Markdown. Oversized or unusually large table layouts also fall back to the original text.
 
 To always show the original Markdown, set this in your CLAI configuration file (`~/.config/clai.cfg` on typical Linux systems):
 
@@ -737,7 +734,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `key` | empty | Provider credential. It must be non-empty before a request is made. |
-| `hi_contrast` | `false` | Use normal text intensity for response prose and disable the muted italic style for informational notices. |
+| `hi_contrast` | `false` | Use the terminal's default text color for prose and disable colored italic notices. |
 | `markdown` | `true` | Format response prose as Markdown on terminal output. Set `false` to show the original Markdown. |
 | `expose_current_dir` | `true` | Include the current working directory in model context. |
 | `max_history_turns` | `10` | Maximum number of user turns retained in persisted history. |

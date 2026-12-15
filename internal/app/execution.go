@@ -75,7 +75,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 					if err != nil {
 						return nil, err
 					}
-					a.UI.Reply(reply)
+					a.UI.Command("Edited command", reply)
 					continue
 				}
 				if a.History != nil {
@@ -122,8 +122,9 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 			defer unregister()
 		}
 	}
-	a.UI.BlankLine()
-	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{Edited: edited, Agent: agent})
+	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{
+		Edited: edited, Agent: agent, BeforeOutput: a.UI.CommandOutput(),
+	})
 	if result.ExitCode == 0 {
 		a.UI.OK("[ok]")
 	} else {

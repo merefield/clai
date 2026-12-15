@@ -711,12 +711,7 @@ func (a *Application) runTool(ctx context.Context, call model.ToolCall) (string,
 	if !a.Config.UseTools {
 		return "", fmt.Errorf("external tools are disabled by use_tools=false")
 	}
-	result, err := a.Tools.Execute(ctx, call.Function.Name, call.Function.Arguments)
-	if err != nil {
-		return "", err
-	}
-	a.UI.Info(a.Tools.InvocationSummary(call.Function.Name, call.Function.Arguments))
-	return result, nil
+	return a.Tools.Execute(ctx, call.Function.Name, call.Function.Arguments)
 }
 
 var errVariablesCancelled = errors.New("variable collection cancelled")
@@ -859,7 +854,7 @@ func (a *Application) interpretCommandResult(ctx context.Context, originalQuery 
 	if err := a.History.AppendReply(conclusion); err != nil {
 		return err
 	}
-	a.UI.Reply(conclusion)
+	a.UI.Answer("Interpretation", conclusion.Info)
 	a.UI.BlankLine()
 	return nil
 }

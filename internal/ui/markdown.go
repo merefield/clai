@@ -10,37 +10,49 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func (c *Console) explanation(text string) {
+// Answer separates the model's conclusions from commands and their output.
+func (c *Console) Answer(title, text string) {
 	if text == "" {
 		return
 	}
-	terminalWidth := c.terminalWidth()
-	prose := safeTerminalText(text)
-	if terminalWidth == 0 || os.Getenv("TERM") == "dumb" {
+	width := c.formatWidth()
+	if width == 0 {
+		c.section(safeTerminalText(text))
+		return
+	}
+	prose := c.prose(text, width)
+	// A direct answer may already have a Markdown title. Keep the explicit
+	// labels on summaries and interpretations that follow command output.
+	if title == "Answer" && c.Markdown && strings.HasPrefix(strings.TrimSpace(text), "#") &&
+		!strings.HasPrefix(strings.TrimSpace(ansi.Strip(prose)), "#") {
 		c.section(prose)
 		return
 	}
-	width := terminalWidth - sectionLeftMargin - sectionRightMargin
-	if c.Markdown && width >= 12 && boundedMarkdown(text) {
-		prose = renderMarkdown(prose, width)
-	}
-	if os.Getenv("NO_COLOR") != "" {
-		prose = ansi.Strip(prose)
-	} else if !c.highContrast {
-		faint := ansi.Style{}.Faint()
-		// Markdown spans reset their styling after bold, italics, and code.
-		// Restore the prose intensity after each span and reset it at the end.
-		prose = faint.Styled(strings.ReplaceAll(prose, ansi.ResetStyle, ansi.ResetStyle+faint.String()))
-	}
-	c.section(prose)
+	c.section(accent(answerColor).Bold().Styled("◆ "+safeTerminalText(title)) + "\n" + prose)
 }
 
-func renderMarkdown(text string, width int) string {
-	// Use the terminal's own foreground/background so prose works with both
-	// light and dark themes, including high-contrast terminals. Do not query
-	// the terminal background: those replies could consume confirmation input.
+func (c *Console) explanation(text string, width int) string {
+	const marker = "│ "
+	width -= ansi.StringWidth(marker)
+	prose := ansi.Wrap(c.prose(text, width), width, " ")
+	prose = marker + strings.ReplaceAll(prose, "\n", "\n"+marker)
+	if !c.highContrast {
+		// Restore the commentary colour after each styled Markdown span.
+		note := accent(noteColor)
+		prose = note.Styled(strings.ReplaceAll(prose, ansi.ResetStyle, ansi.ResetStyle+note.String()))
+	}
+	return prose
+}
+
+func (c *Console) prose(text string, width int) string {
+	prose := safeTerminalText(text)
+	if !c.Markdown || width < 12 || !boundedMarkdown(text) {
+		return prose
+	}
+	// Do not query the terminal background. Those replies could consume
+	// confirmation input. High contrast keeps the terminal's text colours.
 	renderer, err := glamour.NewTermRenderer(
-		glamour.WithStyles(markdownStyle()),
+		glamour.WithStyles(markdownStyle(!c.highContrast && os.Getenv("NO_COLOR") == "")),
 		glamour.WithWordWrap(width),
 		glamour.WithPreservedNewLines(),
 		glamour.WithInlineTableLinks(true),
@@ -49,16 +61,16 @@ func renderMarkdown(text string, width int) string {
 		glamour.WithChromaFormatter("noop"),
 	)
 	if err != nil {
-		return text
+		return prose
 	}
-	rendered, err := renderer.Render(text)
+	rendered, err := renderer.Render(prose)
 	if err != nil || strings.TrimSpace(ansi.Strip(rendered)) == "" {
-		return text
+		return prose
 	}
 	return strings.Trim(safeMarkdownOutput(rendered), "\n")
 }
 
-func markdownStyle() glamouransi.StyleConfig {
+func markdownStyle(colors bool) glamouransi.StyleConfig {
 	style := styles.NoTTYStyleConfig
 	style.Document.Margin = new(uint(0))
 	style.Heading.Bold = new(true)
@@ -77,6 +89,15 @@ func markdownStyle() glamouransi.StyleConfig {
 	style.CodeBlock.Indent = new(uint(2))
 	style.BlockQuote.IndentToken = new("│ ")
 	style.Link.Underline = new(true)
+	if colors {
+		style.Heading.Color = new(answerColor)
+		style.Link.Color = new(actionColor)
+		style.Code.StylePrimitive = glamouransi.StylePrimitive{Color: new(actionColor), Bold: new(true)}
+		// The noop formatter preserves the exact example, including escapes.
+		// Colour the block as a unit without applying a shell lexer.
+		style.CodeBlock.BlockPrefix = accent(actionColor).String()
+		style.CodeBlock.BlockSuffix = ansi.ResetStyle
+	}
 	style.Task.Ticked = "☑ "
 	style.Task.Unticked = "☐ "
 	style.Table.ColumnSeparator = new("│")

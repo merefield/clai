@@ -106,7 +106,8 @@ func (a *Application) authorizeProject(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if !p.only {
-		a.UI.Info(fmt.Sprintf("CLAI can list, search and read files under %q and send excerpts to %s for this request. Files may contain sensitive data.", root, providerHost(a.Config.API)))
+		a.UI.Notice("Read-only project access · "+providerHost(a.Config.API),
+			fmt.Sprintf("CLAI can list, search and read files under %q and send excerpts to this provider for this request. Files may contain sensitive data.", root))
 		if a.requestContext.agent != nil {
 			a.UI.Info("These files can inform subsequent agent commands under your risk policy.")
 		}
@@ -156,11 +157,13 @@ func (a *Application) runToolRound(ctx context.Context, calls []model.ToolCall) 
 			store.Messages = store.Messages[:start]
 			return false, err
 		}
+		output, toolErr := a.runTool(ctx, call)
+		label := ""
 		if snapshot.agent != nil {
 			// The agent reserves every call in a batch before the first read.
-			a.showAgentAction(snapshot.agent.actions - len(calls) + index + 1)
+			label = agentAction(snapshot.agent.actions - len(calls) + index + 1)
 		}
-		output, toolErr := a.runTool(ctx, call)
+		a.showToolAction(label, call, toolErr)
 		if toolErr != nil {
 			output = "tool error: " + toolErr.Error()
 		}
@@ -172,18 +175,40 @@ func (a *Application) runToolRound(ctx context.Context, calls []model.ToolCall) 
 	return true, ctx.Err()
 }
 
+func (a *Application) showToolAction(label string, call model.ToolCall, err error) {
+	var detail string
+	switch name := call.Function.Name; {
+	case err != nil:
+		if label == "" {
+			return
+		}
+		detail = "Read failed."
+	case name == skills.ReferenceToolName:
+		if !a.Config.SkillsQuiet {
+			detail = "Read active skill reference."
+		}
+	case projectfiles.Reserved(name):
+		var input struct{ Path string }
+		_ = json.Unmarshal([]byte(call.Function.Arguments), &input)
+		action := map[string]string{projectfiles.List: "Listed", projectfiles.Read: "Read", projectfiles.Search: "Searched"}[name]
+		detail = fmt.Sprintf("%s %q", action, input.Path)
+	default:
+		detail = a.Tools.InvocationSummary(name, call.Function.Arguments)
+	}
+	if label != "" {
+		a.UI.Action(label, detail)
+	} else if detail != "" {
+		a.UI.Action(detail, "")
+	}
+}
+
 func (a *Application) runProjectTool(ctx context.Context, call model.ToolCall) (string, error) {
 	if !a.requestContext.internalOnly() || a.requestContext.project == nil || !a.requestContext.project.opened {
 		return "", errors.New("project access was not authorized")
 	}
-	name, args := call.Function.Name, call.Function.Arguments
-	result, err := a.requestContext.project.tools.Execute(ctx, name, args)
+	result, err := a.requestContext.project.tools.Execute(ctx, call.Function.Name, call.Function.Arguments)
 	if err == nil {
 		a.requestContext.project.observed = true
-		var input struct{ Path string }
-		_ = json.Unmarshal([]byte(args), &input)
-		action := map[string]string{projectfiles.List: "Listed", projectfiles.Read: "Read", projectfiles.Search: "Searched"}[name]
-		a.UI.Info(fmt.Sprintf("%s %q", action, input.Path))
 	}
 	return result, err
 }

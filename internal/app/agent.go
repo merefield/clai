@@ -67,10 +67,13 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	case 2:
 		policy = "auto-run green and amber commands"
 	}
-	a.UI.Info(fmt.Sprintf("Agent mode · up to %d actions · %s. Commands run as you and can access files outside the project.", maxAgentActions, policy))
-	a.UI.Info(fmt.Sprintf("CLAI will send commands (including edits and filled values), exit codes and bounded output to %s for this task. These may contain secrets. Only your request and the final answer go into local history.", providerHost(a.Config.API)))
+	a.UI.Notice(fmt.Sprintf("Agent mode · up to %d actions · %s", maxAgentActions, policy),
+		"Commands run as you and can access files outside the project.")
+	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
+		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")
 	if a.SystemOne != nil {
-		a.UI.Info(fmt.Sprintf("System One at %s will also receive the request, proposed commands, risk labels and explanations for risk checks. Explanations may quote file contents and command output.", providerHost(a.Config.SystemOneAPI)))
+		a.UI.Notice("System One · "+providerHost(a.Config.SystemOneAPI),
+			"Risk checks send the request, proposed commands, risk labels and explanations. Explanations may quote file contents and command output.")
 	}
 	if a.Config.AgentAppetite == 1 {
 		a.UI.Info("Starting agent mode with result sharing enabled by agent_appetite=1.")
@@ -122,8 +125,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		// to request the read before ending a task with no observations.
 		if task.actions == 0 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
 			task.actions++
-			a.showAgentAction(task.actions)
-			a.UI.Info("No action was taken. Checking once for a missing project read.")
+			a.UI.Action(agentAction(task.actions), "No action was taken. Checking once for a missing project read.")
 			if err := a.requestContext.observations.AppendReply(reply); err != nil {
 				return err
 			}
@@ -150,8 +152,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		if reply.Command == "" {
 			return a.finishAgent(reply.Info)
 		}
-		a.showAgentAction(task.actions)
-		a.UI.Reply(reply)
+		a.UI.Command(agentAction(task.actions), reply)
 		if task.repeats(reply.Command) {
 			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
 			force = true
@@ -193,8 +194,8 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 	return a.finishAgent(reply.Info)
 }
 
-func (a *Application) showAgentAction(number int) {
-	a.UI.Info(fmt.Sprintf("Agent action %d/%d", number, maxAgentActions))
+func agentAction(number int) string {
+	return fmt.Sprintf("Agent action %d/%d", number, maxAgentActions)
 }
 
 func completedResponse(reason string) bool {
@@ -265,7 +266,7 @@ func (a *Application) finishAgent(info string) error {
 	if err := a.History.AppendReply(reply); err != nil {
 		return err
 	}
-	a.UI.Reply(reply)
+	a.UI.Answer("Summary", reply.Info)
 	return nil
 }
 

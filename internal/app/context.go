@@ -130,11 +130,7 @@ func (a *Application) runInternalTool(ctx context.Context, call model.ToolCall) 
 	if a.requestContext == nil || a.requestContext.internal.Len() == 0 || !a.Client.SupportsTools() {
 		return "", fmt.Errorf("skill reference reader is unavailable; no active skill has approved references")
 	}
-	result, err := a.requestContext.internal.Execute(ctx, call.Function.Name, call.Function.Arguments)
-	if err == nil && !a.Config.SkillsQuiet {
-		a.UI.Info("Read active skill reference.")
-	}
-	return result, err
+	return a.requestContext.internal.Execute(ctx, call.Function.Name, call.Function.Arguments)
 }
 
 func parseRequestOptions(args []string) ([]string, []string, string, error) {
