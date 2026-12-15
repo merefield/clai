@@ -95,7 +95,7 @@ func showConfig(console *ui.Console, title string, cfg *config.Config) error {
 	skills := "Off"
 	if cfg.SkillsEnabled {
 		skills = "Explicit selection"
-		if cfg.SkillsAutoActivate {
+		if cfg.SkillsAutoActivate && cfg.SkillsMaxActive > 0 {
 			skills = "Automatic"
 		}
 	}
@@ -119,7 +119,7 @@ func showConfig(console *ui.Console, title string, cfg *config.Config) error {
 			{"AGENTS.md", onOff(cfg.AgentsEnabled)},
 			{"Skills", skills},
 			{"External tools", tools},
-			{"Directory sharing", onOff(cfg.ExposeCurrentDir)},
+			{"Send folder path", onOff(cfg.ExposeCurrentDir)},
 			{"Result sharing", onOff(cfg.ShareCommandResults) + " for ordinary commands · on for agent tasks"},
 		}})
 }

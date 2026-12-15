@@ -21,7 +21,15 @@ func hanging(prefix, text string, width int) string {
 	if width > offset {
 		text = ansi.Wrap(text, width-offset, " ")
 	}
-	return prefix + strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", offset))
+	lines := strings.Split(text, "\n")
+	padding := strings.Repeat(" ", offset)
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+		if i > 0 && lines[i] != "" {
+			lines[i] = padding + lines[i]
+		}
+	}
+	return prefix + strings.Join(lines, "\n")
 }
 
 func indentLines(text string, columns int) string {

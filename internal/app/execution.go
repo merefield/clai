@@ -150,10 +150,22 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 		a.UI.Cancel()
 		return nil, nil
 	}
-	if result.ExitCode == 0 {
-		a.UI.OK("[ok]")
-	} else {
-		a.UI.Error("[error]")
-	}
+	a.UI.CommandStatus(commandFailure(result))
 	return &result, nil
+}
+
+// Only report an exit code if it actually came from the shell.
+func commandFailure(result model.CommandResult) string {
+	switch {
+	case result.Interrupted || result.ExitCode < 0:
+		return "Interrupted"
+	case result.StartError != nil:
+		return "Could not start — " + result.StartError.Error()
+	case result.RunError != nil:
+		return "Could not complete — " + result.RunError.Error()
+	case result.ExitCode != 0:
+		return fmt.Sprintf("Failed (exit %d)", result.ExitCode)
+	default:
+		return ""
+	}
 }

@@ -89,6 +89,9 @@ func (c *Console) Info(text string) {
 		return
 	}
 	text = safeTerminalText(text)
+	if width := c.formatWidth(); width > 0 {
+		text = hanging("│ ", text, width)
+	}
 	if !c.highContrast {
 		text = accent(noteColor).Italic(true).Styled(text)
 	}
@@ -97,7 +100,12 @@ func (c *Console) Info(text string) {
 
 // Notice separates a permission or policy heading from its literal details.
 func (c *Console) Notice(title, body string) {
-	c.section(accent(noteColor).Bold().Styled(safeTerminalText(title)) + "\n" + safeTerminalText(body))
+	title, body = safeTerminalText(title), safeTerminalText(body)
+	if width := c.formatWidth(); width > 0 {
+		title = hanging("▌ ", title, width)
+		body = hanging("  ", body, width)
+	}
+	c.section(accent(noteColor).Bold().Styled(title) + "\n" + body)
 }
 
 func (c *Console) Action(label, detail string) {
@@ -108,9 +116,10 @@ func (c *Console) Action(label, detail string) {
 	}
 	if detail != "" {
 		if width > 0 && ansi.StringWidth(label)+2+ansi.StringWidth(detail) > width {
-			label += "\n"
+			label += "\n" + hanging("  ", detail, width)
+		} else {
+			label += "  " + detail
 		}
-		label += "  " + detail
 	}
 	c.section(label)
 }
@@ -120,18 +129,60 @@ func actionHeading(label string, width int) string {
 }
 
 func (c *Console) Error(text string) {
-	if text == "" {
+	c.status("9", "! ", text)
+}
+
+// ReportError formats fatal CLI errors on stderr, including before startup.
+func ReportError(out io.Writer, err error) {
+	c := New(nil, out, out, false)
+	if c.formatWidth() == 0 {
+		c.Plain("ERROR: " + err.Error() + "\n")
 		return
 	}
-	c.section(lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Render(safeTerminalText(text)))
+	c.Error("Error · " + err.Error())
 }
 
 func (c *Console) OK(text string) {
-	c.section(lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(safeTerminalText(text)))
+	c.status("10", "✓ ", text)
 }
 
 func (c *Console) Cancel() {
-	c.section(lipgloss.NewStyle().Foreground(lipgloss.Color("11")).Render("[cancel]"))
+	if c.formatWidth() == 0 {
+		c.section("[cancel]")
+		return
+	}
+	c.status("11", "× ", "Cancelled")
+}
+
+func (c *Console) status(color, marker, text string) {
+	if text == "" {
+		return
+	}
+	text = safeTerminalText(text)
+	if width := c.formatWidth(); width > 0 {
+		// Use the terminal foreground for the status itself. Bright green
+		// or yellow words can disappear on a light terminal background.
+		text = hanging(accent(color).Bold().Styled(marker), text, width)
+	}
+	c.section(text)
+}
+
+// CommandStatus is for ordinary commands and agent steps. Verification has
+// its own verdict. Keep the short markers in non-terminal transcripts.
+func (c *Console) CommandStatus(failure string) {
+	if c.formatWidth() == 0 {
+		if failure == "" {
+			c.OK("[ok]")
+		} else {
+			c.Error("[error]")
+		}
+		return
+	}
+	if failure == "" {
+		c.OK("Done")
+	} else {
+		c.Error(failure)
+	}
 }
 
 // CommandOutput keeps the plain separator in logs. On a terminal, wait for
@@ -162,6 +213,13 @@ func (c *Console) Plain(text string) {
 
 func (c *Console) Title(version string, tools []string) {
 	style := lipgloss.NewStyle().Bold(true)
+	if width := c.formatWidth(); width > 0 {
+		c.section(accent(answerColor).Bold().Styled(hanging("◆ ", "CLAI v"+safeTerminalText(version), width)))
+		if len(tools) > 0 {
+			c.Notice("Active tools", strings.Join(tools, ", "))
+		}
+		return
+	}
 	c.section("🤖 " + style.Render("CLAI v"+safeTerminalText(version)))
 	if len(tools) > 0 {
 		fmt.Fprintln(c.Out, "\n🔧 "+c.display(style.Render("Activated Tools")))
@@ -188,18 +246,31 @@ func (c *Console) Command(label string, reply model.Reply) {
 		color = "9"
 	}
 	commandStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Background(lipgloss.Color("236"))
-	command := commandStyle.Render(" " + safeTerminalText(reply.Command) + " ")
+	command := safeTerminalText(reply.Command)
 	width := c.formatWidth()
 	if width > 0 {
 		if label == "" {
 			label = "Command"
 		}
-		command = actionHeading(safeTerminalText(label), width) + "\n" + command
-	} else if label != "" {
-		command = safeTerminalText(label) + "\n" + command
+		// Keep literal spaces in quoted arguments and indent continuations
+		// under the command, without padding every line to the longest one.
+		lines := strings.Split(ansi.Hardwrap(command, width-3, true), "\n")
+		for i, line := range lines {
+			lines[i] = " " + commandStyle.Render(" "+line+" ")
+		}
+		command = actionHeading(safeTerminalText(label), width) + "\n" + strings.Join(lines, "\n")
+	} else {
+		command = commandStyle.Render(" " + command + " ")
+		if label != "" {
+			command = safeTerminalText(label) + "\n" + command
+		}
 	}
 	if reply.Risk == model.RiskDanger {
-		command += "\n" + accent("9").Bold().Styled("DANGER ZONE:")
+		warning := "DANGER ZONE:"
+		if width > 0 {
+			warning = hanging(accent("9").Bold().Styled("! "), ansi.Style{}.Bold().Styled(warning), width)
+		}
+		command += "\n" + warning
 	}
 	if reply.Info != "" {
 		if width > 0 {
@@ -215,19 +286,46 @@ func (c *Console) Prompt(label string) (string, error) {
 	return c.PromptContext(context.Background(), label)
 }
 
+func (c *Console) promptLabel(label string) string {
+	label = safeTerminalText(label)
+	width := c.formatWidth()
+	if width == 0 {
+		if c.terminalWidth() == 0 {
+			return "\n  " + label
+		}
+		return "\n" + hanging("  ", label, c.terminalWidth()-sectionRightMargin) + " "
+	}
+	if label == "CLAI> " {
+		return "\n  " + c.display(accent(actionColor).Bold().Styled("CLAI ›")) + " "
+	}
+	question := strings.TrimRight(label, " ")
+	var hint string
+	if i := strings.Index(question, "] (c: "); i >= 0 && strings.HasSuffix(question, "):") {
+		question, hint = question[:i+1], question[i+2:]
+	}
+	body := ansi.Style{}.Bold().Styled(question)
+	if hint != "" {
+		if ansi.StringWidth(question)+ansi.StringWidth(hint)+3 > width {
+			body += "\n"
+		} else {
+			body += " "
+		}
+		if !c.highContrast {
+			hint = accent(noteColor).Styled(hint)
+		}
+		body += hint
+	}
+	marker := accent(actionColor).Bold().Styled("›") + " "
+	return "\n" + indentLines(c.display(hanging(marker, body, width)), sectionLeftMargin) + " "
+}
+
 // PromptContext lets an interrupt end the CLI while it is waiting for input.
 // A canceled console is terminal: the caller must exit without reading again.
 func (c *Console) PromptContext(ctx context.Context, label string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	label = safeTerminalText(label)
-	if width := c.formatWidth(); width > 0 {
-		label = accent(actionColor).Bold().Styled("›") + " " + ansi.Style{}.Bold().Styled(strings.TrimSuffix(label, " ")) + " "
-		label = ansi.Wrap(label, width, " ")
-		label = strings.ReplaceAll(label, "\n", "\n  ")
-	}
-	fmt.Fprintf(c.Out, "\n  %s", c.display(label))
+	fmt.Fprint(c.Out, c.promptLabel(label))
 	if !c.interactive || ctx.Done() == nil {
 		return c.readLine()
 	}
@@ -265,7 +363,11 @@ func (c *Console) readLine() (string, error) {
 }
 
 func (c *Console) Secret(label string) (string, error) {
-	fmt.Fprint(c.Out, safeTerminalText(label))
+	if c.formatWidth() > 0 {
+		fmt.Fprint(c.Out, c.promptLabel(label))
+	} else {
+		fmt.Fprint(c.Out, safeTerminalText(label))
+	}
 	if f, ok := c.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		value, err := term.ReadPassword(int(f.Fd()))
 		fmt.Fprintln(c.Out)
@@ -294,11 +396,12 @@ func (c *Console) ChoiceContext(ctx context.Context, label string) (string, erro
 func (c *Console) Spinner(ctx context.Context, title string) func() {
 	title = safeTerminalText(title)
 	if !c.interactive || c.formatWidth() == 0 || os.Getenv("NO_COLOR") != "" {
-		fmt.Fprintf(c.Out, "\n  %s", title)
+		fmt.Fprint(c.Out, "\n"+hanging("  ", title, c.terminalWidth()-sectionRightMargin))
 		return func() { fmt.Fprintln(c.Out) }
 	}
 	spinnerCtx, cancel := context.WithCancel(ctx)
-	title = accent(noteColor).Styled(title)
+	// Updating a spinner that wraps onto a second line leaves stale frames.
+	title = accent(noteColor).Styled(ansi.Truncate(title, c.formatWidth()-2, "…"))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -344,9 +447,17 @@ func safeTerminalText(text string) string {
 }
 
 func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk int) (key, api, selectedModel string, risk int, err error) {
-	fmt.Fprintln(c.Out, "CLAI setup")
-	if currentKey != "" {
-		fmt.Fprintln(c.Out, "Press Enter on API key to keep the current value.")
+	const keep = "Press Enter on API key to keep the current value."
+	if c.formatWidth() > 0 {
+		c.section(accent(answerColor).Bold().Styled("◆ CLAI setup"))
+		if currentKey != "" {
+			c.Info(keep)
+		}
+	} else {
+		fmt.Fprintln(c.Out, "CLAI setup")
+		if currentKey != "" {
+			fmt.Fprintln(c.Out, keep)
+		}
 	}
 	key, err = c.Secret("API key: ")
 	if err != nil && err != io.EOF {
@@ -359,7 +470,16 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 		err = fmt.Errorf("no API key provided; CLAI is not configured")
 		return
 	}
-	api, err = c.promptDefault("API base URL", currentAPI)
+	// A saved endpoint can include credentials in userinfo, a query or a
+	// fragment. Pressing Enter must retain the full original value.
+	if strings.ContainsAny(currentAPI, "@?#") {
+		api, err = c.Prompt("API base URL [Enter to keep saved URL]: ")
+		if api == "" {
+			api = currentAPI
+		}
+	} else {
+		api, err = c.promptDefault("API base URL", currentAPI)
+	}
 	if err != nil {
 		return
 	}
@@ -367,7 +487,12 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 	if err != nil {
 		return
 	}
-	riskText, promptErr := c.promptDefault("Risk appetite (0=always prompt, 1=auto-run green, 2=auto-run amber)", strconv.Itoa(currentRisk))
+	riskLabel := "Risk appetite (0=always ask, 1=auto-run green, 2=auto-run green and amber)"
+	if c.formatWidth() > 0 {
+		c.Notice("Command approvals", "0  Ask before every command\n1  Auto-run green commands\n2  Auto-run green and amber commands")
+		riskLabel = "Risk appetite"
+	}
+	riskText, promptErr := c.promptDefault(riskLabel, strconv.Itoa(currentRisk))
 	if promptErr != nil {
 		err = promptErr
 		return
@@ -381,7 +506,12 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 }
 
 func (c *Console) promptDefault(label, current string) (string, error) {
-	value, err := c.Prompt(fmt.Sprintf("%s [%s]: ", label, current))
+	prompt := fmt.Sprintf("%s [%s]: ", label, current)
+	if width := c.formatWidth(); width > 0 && ansi.StringWidth(prompt)+2 > width {
+		c.Notice("Current "+label, current)
+		prompt = label + " [Enter to keep]: "
+	}
+	value, err := c.Prompt(prompt)
 	if value == "" {
 		value = current
 	}
@@ -392,8 +522,13 @@ func (c *Console) section(text string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	text = c.display(text)
-	if width := c.terminalWidth(); width > sectionLeftMargin+sectionRightMargin {
-		text = ansi.Wrap(text, width-sectionLeftMargin-sectionRightMargin, " ")
+	width := c.terminalWidth() - sectionLeftMargin - sectionRightMargin
+	if width > 0 && lipgloss.Width(text) > width {
+		text = ansi.Wrap(text, width, " ")
+	}
+	if c.formatWidth() > 0 {
+		fmt.Fprintf(c.Out, "\n%s\n", indentLines(text, sectionLeftMargin))
+		return
 	}
 	margin := strings.Repeat(" ", sectionLeftMargin)
 	fmt.Fprintf(c.Out, "\n%s%s\n", margin, strings.ReplaceAll(text, "\n", "\n"+margin))

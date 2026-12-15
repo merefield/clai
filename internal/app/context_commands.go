@@ -6,23 +6,26 @@ import (
 
 	"github.com/merefield/clai/internal/guidance"
 	"github.com/merefield/clai/internal/skills"
+	"github.com/merefield/clai/internal/ui"
 )
-
-const contextHelp = `Local context commands (no API key required):
-  clai context show [--verbose]
-  clai skills list [--all]
-  clai skills show NAME [--body]
-  clai skills validate PATH
-  clai skills reload
-  clai --skill NAME [--skill NAME] [--question|--execute] <request>
-Interactive: /skills list, /skills use NAME, /skills off, /context show
-Local documents are untrusted guidance, sent to the configured response provider.
-`
 
 func (a *Application) handleContextCommand(args []string) error {
 	if len(args) == 1 || args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
-		a.UI.Plain(contextHelp)
-		return nil
+		return a.UI.Guide("Local context and skills", "Inspection needs no API key. Requests can share guidance with your provider.",
+			ui.Group{Title: "Inspect", Rows: [][2]string{
+				{"clai context show", "List guidance sources. Add --verbose for contents."},
+				{"clai skills list", "List skills. Add --all for skipped entries."},
+				{"clai skills show NAME", "Show metadata. Add --body for instructions."},
+				{"clai skills validate PATH", "Check a local skill."},
+				{"clai skills reload", "Refresh the list of available skills."},
+			}},
+			ui.Group{Title: "Select", Rows: [][2]string{
+				{"clai --skill NAME <text>", "Choose a skill. Repeat --skill to use several."},
+				{"/skills use NAME", "Select a skill for this session."},
+				{"/skills off", "Stop automatic selection for this session."},
+				{"/skills list", "List skills inside a session."},
+				{"/context show", "Inspect the current session."},
+			}})
 	}
 	if args[0] == "skills" && args[1] == "validate" {
 		if len(args) != 3 {
@@ -58,11 +61,15 @@ func (a *Application) handleContextCommand(args []string) error {
 				a.UI.Plain(document.Content + "\n")
 			}
 		}
-		a.UI.Plain(fmt.Sprintf("Skills: %d available; session selection: %s\n", len(catalog.Skills), strings.Join(a.selectedSkills, ", ")))
+		selected := "none"
+		if len(a.selectedSkills) > 0 {
+			selected = strings.Join(a.selectedSkills, ", ")
+		}
+		a.UI.Plain(fmt.Sprintf("Skills: %d available\nSession selection: %s\n", len(catalog.Skills), selected))
 		if len(a.selectedSkills) > 0 {
 			a.UI.Plain("Session skills were explicitly selected and take precedence over automatic matching.\n")
-		} else if a.Config.SkillsAutoActivate && !a.skillsOff {
-			a.UI.Plain("Automatic skills are resolved per request by local relevance matching; inspect skills list for available sources.\n")
+		} else if a.Config.SkillsEnabled && a.Config.SkillsAutoActivate && a.Config.SkillsMaxActive > 0 && !a.skillsOff {
+			a.UI.Plain("CLAI matches skills locally for each request. Run clai skills list to see sources.\n")
 		}
 		if a.skillsOff {
 			a.UI.Plain("Automatic skill activation is off for this session.\n")

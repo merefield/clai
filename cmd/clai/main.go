@@ -29,7 +29,7 @@ func main() {
 		if errors.Is(err, app.ErrVerification) {
 			os.Exit(1)
 		}
-		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		ui.ReportError(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -88,7 +88,7 @@ func help(console *ui.Console) error {
 		ui.Group{Title: "Ask and run", Rows: [][2]string{
 			{"clai <request>", "Ask a question or describe a task."},
 			{"clai --question <text>", "Answer without running commands."},
-			{"clai --project <text>", "Allow read-only project searches and share excerpts."},
+			{"clai --project <text>", "Allow read-only searches and share excerpts."},
 			{"clai --execute <text>", "Propose one command under your risk policy."},
 			{"clai --skill NAME <text>", "Use a local skill for this request."},
 			{"clai copy", "Copy the latest recorded command."},
@@ -96,14 +96,15 @@ func help(console *ui.Console) error {
 		ui.Group{Title: "Agent mode", Rows: [][2]string{
 			{"clai --agent <task>", "Work through a task under your risk policy."},
 			{"clai agent <task>", "Use /agent <task> inside a session."},
-			{"--check '<command>'", "Place before the task to verify once with Bash."},
+			{"clai --agent --check", "Use '<command>' <task> to verify once with Bash."},
 		}},
 		ui.Group{Title: "Local commands", Rows: [][2]string{
 			{"clai config show", "Inspect approvals, access and result sharing."},
-			{"clai config --help", "Learn how to adjust settings and the action limit."},
+			{"clai config --help", "Adjust approvals and the agent action limit."},
 			{"clai setup", "Configure a provider and command approvals."},
 			{"clai context show", "Inspect local guidance."},
 			{"clai skills --help", "Find and use local skills."},
-			{"clai --version", "Show the installed version."},
+			{"clai --version, -v", "Show the installed version."},
+			{"clai --help, -h", "Show this guide."},
 		}})
 }

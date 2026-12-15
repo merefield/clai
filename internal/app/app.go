@@ -153,7 +153,7 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 		return err
 	}
 	a.UI.Title(CurrentVersion(), a.Tools.Names())
-	a.UI.Info(`Hi! Ask a terminal question or give me a task. Use "/agent <task>" for one multi-step task. Type "exit" when done.`)
+	a.UI.Info("Ask a question or describe a task. Use /agent for multi-step tasks, /config show for settings or exit to quit.")
 	for {
 		query, err := a.UI.PromptContext(ctx, "CLAI> ")
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -216,7 +216,9 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 
 func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, error) {
 	if len(args) > 0 && args[0] == "config" {
-		return true, ConfigCommand(a.UI, a.Config, args[1:])
+		current := *a.Config
+		current.SkillsAutoActivate = a.skillOptions().Auto && len(a.selectedSkills) == 0
+		return true, ConfigCommand(a.UI, &current, args[1:])
 	}
 	if len(args) == 1 && args[0] == "copy" {
 		return true, a.copyLastCommand(ctx)
@@ -328,7 +330,7 @@ func (a *Application) setup(ctx context.Context) error {
 	} else {
 		a.SystemOne = nil
 	}
-	fmt.Fprintln(a.UI.Out, "CLAI configuration updated.")
+	a.UI.OK("CLAI configuration updated.")
 	a.setupCommandAlias(ctx)
 	return nil
 }
