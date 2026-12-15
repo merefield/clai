@@ -36,11 +36,12 @@ func newRootCommand(ctx context.Context) *cobra.Command {
   clai --question <question>    Ask for an answer without running commands.
   clai --project <question>     Allow read-only project searches and share excerpts.
   clai --execute <request>      Propose one command under your risk policy.
-  clai --agent <task>           Take up to ten actions under your risk policy.
+  clai --agent <task>           Work through one task under your risk policy.
   clai copy                     Copy the latest recorded command.
 
 CLAI can offer agent mode for a multi-step request in a terminal.
 Set agent_appetite=1 to start it and share task results automatically.
+Set agent_max_actions to limit each task (1 to 50, default 10).
 Command risk and project access checks still apply. You can also use
 clai agent <task> or type /agent <task> at the interactive prompt.
 

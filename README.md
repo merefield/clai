@@ -29,7 +29,7 @@ clai how much is 3 times pi
 - Persistent conversation history with configurable retention
 - [Privacy and risk controls](#privacy-and-risk) for file access, command approvals, output sharing and history
 - [Read-only project questions](#ask-about-a-project) with permission to list, search and read files for one request
-- [Agent mode](#run-a-multi-step-task) for a single task with up to ten actions under your command risk policy
+- [Agent mode](#run-a-multi-step-task) for one task under your command risk policy, with a configurable action limit
 - Hot-loaded MCP tool servers exposed through provider function calling
 - A standalone Go Wikipedia server that doubles as a copyable plugin tutorial
 - Shell integration for unquoted `*` and `?` in Bash and zsh
@@ -264,7 +264,13 @@ The project reader asks separately for permission to share files under the displ
 
 ![CLAI reads README.md, asks before running make build, checks the executable's version and gives startup instructions.](docs/assets/agent-terminal.png)
 
-Each task allows up to ten actions. Decline a command or press Ctrl+C to stop. See [agent mode safeguards](#agent-mode-safeguards) and [what gets saved](#history-and-command-result-sharing) before allowing automatic execution.
+CLAI allows ten actions per task by default. To allow up to 15, add this line to `~/.config/clai.cfg`.
+
+```ini
+agent_max_actions=15
+```
+
+Choose a whole number from 1 to 50. Higher limits can increase API costs and the amount of output shared. The limit applies to explicit and automatically offered tasks. It leaves command approvals and the separate eight-call project reader limit unchanged. Decline a command or press Ctrl+C to stop. See [agent mode safeguards](#agent-mode-safeguards) and [what gets saved](#history-and-command-result-sharing).
 
 ### Markdown responses
 
@@ -491,7 +497,7 @@ Even with `agent_appetite=1` and `risk_appetite=2`, a task can run green and amb
 
 - **One task at a time.** An explicit agent request asks before contacting the model by default. An automatic offer follows the initial routing decision. CLAI discards any command in that decision. Only `agent_appetite=1` skips task consent. Project reads still require separate permission. External MCP calls are disabled during the task.
 - **Every command is checked.** Each step starts a fresh Bash process in the original directory. Edits get another syntax check and, when configured, another audit. Without System One, an edited agent command is treated as red. The next step sees the approved edit and its final risk.
-- **Ten actions at most.** Each proposal, syntax repair and individual tool call counts. CLAI can spend one action checking for a missed initial file read. A file tool name in the command field cannot grant a read. At the limit CLAI requests a summary with tools and execution disabled. It blocks duplicate reads between commands and requires approval for repeated commands without new evidence.
+- **Action limit.** Each command proposal, syntax repair and individual tool call counts towards `agent_max_actions`. CLAI can spend one action checking for a missed initial file read. A file tool name in the command field cannot grant a read. At the limit CLAI requests a summary with tools and execution disabled. It blocks duplicate reads between commands and requires approval for repeated commands without new evidence.
 - **Recursion checks.** Agent mode rejects direct calls to CLAI in Bash command positions. Before execution, Linux and macOS register a temporary file lock and Windows registers a named event. This lets ordinary and agent requests detect a live CLAI ancestor, even with a renamed binary or cleared environment. Registration failure blocks execution. Detection depends on the operating system exposing the parent processes.
 - **Stopping.** Declining, handing off to the shell or pressing Ctrl+C ends the task. On Unix, Ctrl+C gives the foreground group 500 ms to clean up before SIGTERM and another 250 ms before SIGKILL. Detached processes may survive. Stopping cannot undo changes already made.
 
@@ -847,6 +853,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `project_files_enabled` | `true` | Allow CLAI to request permission to read project files and accept `--project` for one question. |
 | `agent_auto_offer` | `true` | Recognise multi-step actions in ordinary terminal requests. Set to `false` for explicit agent requests only. |
 | `agent_appetite` | `0` | `0` asks before starting agent mode and sharing task results. `1` preauthorises both. Other values fall back to `0`. Command risk policy and file permissions still apply. |
+| `agent_max_actions` | `10` | Maximum actions per agent task. Accepts integers from 1 to 50. Missing or invalid settings fall back to 10. |
 | `share_command_results` | `false` | Send bounded results from ordinary commands for interpretation and retain them for later context. Agent mode uses its own sharing policy. |
 | `result_lines` | `20` | Recent lines per stdout and stderr stream for ordinary result sharing and agent steps. Each stream is capped at 64 KiB. |
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |

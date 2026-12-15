@@ -88,13 +88,42 @@ func TestTemperatureSurvivesConfigChangesAndReload(t *testing.T) {
 	}
 }
 
+func TestAgentMaxActions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clai.cfg")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AgentMaxActions != 10 || cfg.values["agent_max_actions"] != "10" {
+		t.Fatal("new config should specify ten agent actions")
+	}
+	for _, value := range []string{"", "-1", "0", "51", "unlimited", "1.5", "99999999999999999999"} {
+		cfg.Set("agent_max_actions", value)
+		if cfg.AgentMaxActions != 10 {
+			t.Errorf("invalid limit %q gave %d", value, cfg.AgentMaxActions)
+		}
+	}
+	cfg.Set("agent_max_actions", "1")
+	if cfg.AgentMaxActions != 1 {
+		t.Fatal("minimum action limit was ignored")
+	}
+	cfg.Set("agent_max_actions", "50")
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil || reloaded.AgentMaxActions != 50 || reloaded.AgentAppetite != 0 || reloaded.RiskAppetite != 0 {
+		t.Fatalf("changing the action limit affected approval policy: %v / %v", reloaded, err)
+	}
+}
+
 func TestAgentAppetiteRequiresExplicitOptIn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.cfg")
 	if err := os.WriteFile(path, []byte("key=test\nrisk_appetite=2\nshare_command_results=true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
-	if err != nil || cfg.AgentAppetite != 0 || !cfg.AgentAutoOffer {
+	if err != nil || cfg.AgentAppetite != 0 || !cfg.AgentAutoOffer || cfg.AgentMaxActions != 10 {
 		t.Fatalf("legacy settings enabled automatic tasks: %v / %v", cfg, err)
 	}
 	for _, invalid := range []string{"", "-1", "2", "true", "auto"} {

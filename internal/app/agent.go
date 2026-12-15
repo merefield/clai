@@ -16,8 +16,6 @@ import (
 	"github.com/merefield/clai/internal/runner"
 )
 
-const maxAgentActions = 10
-
 var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sharing and command approvals")
 var errAgentRepairLimit = errors.New("the last proposed command failed its syntax check and could not run because there was no action left for a repair")
 var errProjectToolCommand = errors.New("project file tools cannot be run as Bash commands")
@@ -25,6 +23,7 @@ var errProjectToolCommand = errors.New("project file tools cannot be run as Bash
 // Every native tool call and every Bash proposal costs one action. The final
 // summary has neither tools nor an execution path, even for a malformed reply.
 type agentTask struct {
+	limit      int
 	actions    int
 	reads      map[string]bool
 	results    []agentResult
@@ -36,8 +35,19 @@ type agentResult struct {
 	digest  [sha256.Size]byte
 }
 
-func newAgentTask() *agentTask {
-	return &agentTask{reads: make(map[string]bool)}
+func newAgentTask(limit int) *agentTask {
+	return &agentTask{limit: limit, reads: make(map[string]bool)}
+}
+
+func (t *agentTask) remaining() int {
+	return t.limit - t.actions
+}
+
+func actionCount(n int) string {
+	if n == 1 {
+		return "1 action"
+	}
+	return fmt.Sprintf("%d actions", n)
 }
 
 func (a *Application) canOfferAgent() bool {
@@ -68,7 +78,7 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	case 2:
 		policy = "auto-run green and amber commands"
 	}
-	a.UI.Notice(fmt.Sprintf("Agent mode · up to %d actions · %s", maxAgentActions, policy),
+	a.UI.Notice(fmt.Sprintf("Agent mode · up to %s · %s", actionCount(a.Config.AgentMaxActions), policy),
 		"Commands run as you and can access files outside the project.")
 	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
 		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")
@@ -84,7 +94,7 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 }
 
 func (a *Application) startAgent(ctx context.Context, query string) error {
-	a.requestContext.agent = newAgentTask()
+	a.requestContext.agent = newAgentTask(a.Config.AgentMaxActions)
 	return a.runAgent(ctx, query, a.requestContext.agent)
 }
 
@@ -96,7 +106,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		}
 	}()
 	previousID := ""
-	for task.actions < maxAgentActions {
+	for task.remaining() > 0 {
 		response, err := a.nextResponse(ctx, "agent", provider.Request{Tools: a.toolDefinitions(), PreviousResponseID: previousID})
 		if err != nil {
 			return err
@@ -126,7 +136,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		// to request the read before ending a task with no observations.
 		if task.actions == 0 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
 			task.actions++
-			a.UI.Action(agentAction(task.actions), "No action was taken. Checking once for a missing project read.")
+			a.UI.Action(task.actionLabel(task.actions), "No action was taken. Checking once for a missing project read.")
 			if err := a.requestContext.observations.AppendReply(reply); err != nil {
 				return err
 			}
@@ -153,7 +163,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		if reply.Command == "" {
 			return a.finishAgent(reply.Info)
 		}
-		a.UI.Command(agentAction(task.actions), reply)
+		a.UI.Command(task.actionLabel(task.actions), reply)
 		if task.repeats(reply.Command) {
 			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
 			force = true
@@ -173,7 +183,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		}
 	}
 
-	a.UI.Info(fmt.Sprintf("Agent stopped at the %d-action limit. Requesting a summary.", maxAgentActions))
+	a.UI.Info(fmt.Sprintf("Agent stopped at the %d-action limit. Requesting a summary.", task.limit))
 	response, err := a.nextResponse(ctx, "agent_summary", provider.Request{PreviousResponseID: previousID})
 	if err != nil {
 		return err
@@ -188,8 +198,8 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 	return a.finishAgent(reply.Info)
 }
 
-func agentAction(number int) string {
-	return fmt.Sprintf("Agent action %d/%d", number, maxAgentActions)
+func (t *agentTask) actionLabel(number int) string {
+	return fmt.Sprintf("Agent action %d/%d", number, t.limit)
 }
 
 func completedResponse(reason string) bool {
@@ -265,7 +275,7 @@ func (a *Application) finishAgent(info string) error {
 }
 
 func (t *agentTask) reserveReads(calls []model.ToolCall) error {
-	if len(calls) > maxAgentActions-t.actions {
+	if len(calls) > t.remaining() {
 		return errors.New("agent tool batch would exceed the action limit")
 	}
 	for _, call := range calls {

@@ -646,7 +646,7 @@ func (a *Application) messages(kind string, request provider.Request) []model.Me
 				system += " For a README request, call read_file on README.md first. Only list files if that path was not found. An info reply ends the request, so never announce a future read or describe a tool call in prose. Make the actual tool call first."
 			}
 		}
-		system += fmt.Sprintf(" %d actions remaining. Each individual tool call or command costs one action.", maxAgentActions-a.requestContext.agent.actions)
+		system += fmt.Sprintf(" %s remaining. Each individual tool call or command costs one action.", actionCount(a.requestContext.agent.remaining()))
 	}
 	local := a.requestContext.message(kind)
 	if local != "" {
