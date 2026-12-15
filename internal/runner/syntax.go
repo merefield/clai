@@ -16,7 +16,7 @@ func (Bash) CheckSyntax(ctx context.Context, command string) (string, error) {
 	defer cancel()
 	// Privileged mode ignores startup hooks (including BASH_ENV) and
 	// imported shell functions and options. No inherited input is needed.
-	cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-p", "-n", "-c", command)
+	cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-p", "-n", "-c", "--", command)
 	cmd.WaitDelay = commandWaitDelay
 	stderr := newTailWriter(4096)
 	cmd.Stderr = stderr

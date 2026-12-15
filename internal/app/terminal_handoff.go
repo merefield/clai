@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/merefield/clai/internal/shellintegration"
 )
@@ -50,7 +51,11 @@ func (a *Application) handoffCommand(command string) error {
 	if path := os.Getenv(shellintegration.HandoffFileEnv); path != "" {
 		// Preserve Bash semantics when the parent shell is zsh. The wrapper
 		// inserts this text for review and never evaluates it itself.
-		pending := "bash -o errexit -o pipefail -c " + shellintegration.Quote(command)
+		pending := "bash -o errexit -o pipefail -c "
+		if strings.HasPrefix(command, "-") || strings.HasPrefix(command, "+") {
+			pending += "-- "
+		}
+		pending += shellintegration.Quote(command)
 		if err := shellintegration.WriteHandoff(path, pending); err == nil {
 			a.UI.Info("Returning to your shell. The command has not been executed by this handoff; review it before pressing Enter.")
 			a.exitToShell = true

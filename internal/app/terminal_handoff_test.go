@@ -51,15 +51,16 @@ func TestKnownInteractiveCommandNeverAutoRuns(t *testing.T) {
 
 func TestManualHandoffAndEditedInteractiveCommand(t *testing.T) {
 	for _, test := range []struct{ input, command, want string }{
-		{"t\n", "custom-tool", "custom-tool"},
-		{"e\nvim README.md\nt\n", "cat README.md", "vim README.md"},
+		{"t\n", "custom-tool", "-c 'custom-tool'"},
+		{"t\n", "-clai-test", "-c -- '-clai-test'"},
+		{"e\nvim README.md\nt\n", "cat README.md", "-c 'vim README.md'"},
 	} {
 		app, runner, _, path := handoffFixture(t, test.input)
 		if err := app.confirmAndRun(context.Background(), "request", model.Reply{Command: test.command, Risk: model.RiskNone}, false); !errors.Is(err, ErrShellHandoff) {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(path)
-		if err != nil || !strings.HasSuffix(string(data), shellintegration.Quote(test.want)) || len(runner.calls) != 0 || !app.exitToShell {
+		if err != nil || !strings.HasSuffix(string(data), test.want) || len(runner.calls) != 0 || !app.exitToShell {
 			t.Fatalf("manual handoff: %q, %v, calls=%v", data, err, runner.calls)
 		}
 	}

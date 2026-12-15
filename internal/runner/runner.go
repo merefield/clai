@@ -60,7 +60,7 @@ func (notify outputNotice) Write(p []byte) (int, error) {
 func (r Bash) Run(ctx context.Context, command string, options RunOptions) model.CommandResult {
 	stdout := newTailWriter(MaxCapturedStreamBytes)
 	stderr := newTailWriter(MaxCapturedStreamBytes)
-	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", command)
+	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", "--", command)
 	cmd.Env = shellintegration.WithoutHandoffEnvironment(os.Environ())
 	configureCommand(cmd)
 	if r.Stdin != nil {
