@@ -53,10 +53,12 @@ func runPrepared(cmd *exec.Cmd, agent bool) error {
 	go func() {
 		n, _ := events.Read(b[:])
 		if n != 0 {
-			// Keep the leader unreaped until escalation finishes. Its PID
-			// cannot be reused for another group during the grace period.
+			// The terminal already sent SIGINT. Give the entire group time
+			// to flush and clean up, even if the shell exits before its
+			// children. Retain the unreaped leader to prevent PID reuse.
+			time.Sleep(500 * time.Millisecond)
 			_ = syscall.Kill(-group, syscall.SIGTERM)
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(250 * time.Millisecond)
 			_ = syscall.Kill(-group, syscall.SIGKILL)
 		}
 		stopped <- n != 0

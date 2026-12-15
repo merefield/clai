@@ -68,6 +68,8 @@ func TestTerminalHelper(t *testing.T) {
 	}
 	if mode == "ignores" {
 		command = `trap '' INT TERM; printf 'CHILD_READY\n'; sleep 1; printf AFTER_INTERRUPT`
+	} else if mode == "cleanup" {
+		command = `trap 'sleep 0.2; printf CLEANED_UP; exit 0' INT; printf 'CHILD_READY\n'; IFS= read -r answer`
 	} else if mode == "0" || mode == "2" {
 		command = fmt.Sprintf(`trap 'exit %s' INT; printf 'CHILD_READY\n'; IFS= read -r answer`, mode)
 	}
@@ -78,6 +80,9 @@ func TestTerminalHelper(t *testing.T) {
 		t.Setenv("PATH", "")
 	}
 	result := runner.Run(ctx, command, RunOptions{Agent: agent})
+	if mode == "cleanup" && (result.ExitCode != 130 || !strings.Contains(result.Stdout, "CLEANED_UP")) {
+		t.Fatalf("interrupt skipped cleanup or resumed the agent: %#v", result)
+	}
 	if (mode == "0" || mode == "2" || mode == "ignores") && (result.ExitCode != 130 || strings.Contains(result.Stdout, "AFTER_INTERRUPT") || ctx.Err() != nil) {
 		t.Fatalf("lost terminal interrupt: %#v", result)
 	}
@@ -103,7 +108,7 @@ func TestTerminalHelper(t *testing.T) {
 }
 
 func TestTerminalHandoff(t *testing.T) {
-	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "agent-reply", "agent-cancel", "agent-0", "agent-2", "agent-ignores", "eof", "start-failure"} {
+	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "agent-reply", "agent-cancel", "agent-0", "agent-2", "agent-ignores", "agent-cleanup", "eof", "start-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 			if err != nil {
@@ -155,7 +160,7 @@ func TestTerminalHandoff(t *testing.T) {
 					output.WriteByte(b)
 					if !ready && strings.Contains(output.String(), "CHILD_READY\r\n") {
 						ready = true
-						if mode == "interrupt" || mode == "agent-0" || mode == "agent-2" || mode == "agent-ignores" {
+						if mode == "interrupt" || mode == "agent-0" || mode == "agent-2" || mode == "agent-ignores" || mode == "agent-cleanup" {
 							master.Write([]byte{3})
 						}
 						if mode == "eof" {
