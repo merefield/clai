@@ -41,6 +41,23 @@ func useTestTerminal(t *testing.T, a *Application, out io.Writer) *os.File {
 	return master
 }
 
+func TestIncompleteFirstReadCannotRequestProjectAccess(t *testing.T) {
+	a, out, root := contextFixture(t)
+	contextFile(t, filepath.Join(root, "README.md"), "project evidence")
+	master := useTestTerminal(t, a, out)
+	if _, err := master.WriteString("yes\n"); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeClient{tools: true, responses: []provider.Response{
+		{FinishReason: "incomplete", ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
+		summary(),
+	}}
+	a.Client = client
+	if err := a.Run(t.Context(), []string{projectQuestion}); err == nil || len(client.requests) != 1 || strings.Contains(out.String(), "allow read-only") {
+		t.Fatalf("partial reply initiated a read: %v / %d / %s", err, len(client.requests), out)
+	}
+}
+
 // A terminal matters here. A pipe containing "y" must never opt users in.
 func TestTerminalProjectQuestion(t *testing.T) {
 	for _, mode := range []string{"auto", "routed", "question", "decline"} {

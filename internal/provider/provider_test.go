@@ -191,6 +191,28 @@ func TestIncompleteResponsePreservesStatusWithToolCalls(t *testing.T) {
 	}
 }
 
+func TestUnfinishedProviderItemsCannotBecomeCompletedActions(t *testing.T) {
+	for _, tc := range []struct{ endpoint, body string }{
+		{"/v1/responses", `{"status":"completed","output":[{"type":"function_call","status":"incomplete","name":"read_file","arguments":"{}"}]}`},
+		{"/v1/responses", `{"output":[{"type":"message","status":"in_progress","content":[{"type":"output_text","text":"partial"}]}]}`},
+		{"/api/chat", `{"done":false,"message":{"content":"partial"}}`},
+	} {
+		client := New(&config.Config{API: "http://local.test" + tc.endpoint}, nil)
+		response, err := client.parse([]byte(tc.body))
+		if err != nil || response.FinishReason != "incomplete" {
+			t.Errorf("unexpected finish status for %s: %+v / %v", tc.body, response, err)
+		}
+	}
+}
+
+func TestRejectDuplicateKeysInObjectResponses(t *testing.T) {
+	client := New(&config.Config{API: "http://local.test/api/chat"}, nil)
+	_, err := client.parse([]byte(`{"done":true,"message":{"content":{"cmd":"printf example","risk":"danger zone","risk":"none"}}}`))
+	if err == nil {
+		t.Fatal("object reply silently replaced its risk label")
+	}
+}
+
 func TestResponsesOnlyReportsLengthForOutputTokenLimit(t *testing.T) {
 	for reason, want := range map[string]string{"max_output_tokens": "length", "content_filter": "incomplete"} {
 		response, err := parseResponses(map[string]any{

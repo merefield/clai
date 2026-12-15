@@ -42,6 +42,15 @@ func TestParseReplyAcceptsCodeFence(t *testing.T) {
 	}
 }
 
+func TestAmbiguousRoutingFieldsCannotTurnAnOfferIntoACommand(t *testing.T) {
+	for _, duplicate := range []string{`"needs_agent"`, `" needs_agent "`, `"Needs_Agent"`} {
+		text := `{"needs_agent":true,"cmd":"printf unexpected","info":"Offer","risk":"none","variables":[],` + duplicate + `:false}`
+		if reply, err := ParseReply(text); err == nil {
+			t.Fatalf("ambiguous routing field %s produced a reply: %+v", duplicate, reply)
+		}
+	}
+}
+
 func TestUnknownRiskFailsClosedForCommands(t *testing.T) {
 	if got := NormalizeRisk("safe", "rm file"); got != model.RiskDanger {
 		t.Fatalf("risk = %q", got)

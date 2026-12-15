@@ -80,3 +80,18 @@ func TestAncestorGuardEndsWithLiveParent(t *testing.T) {
 		t.Fatal("inherited state blocked a detached shell after CLAI exited")
 	}
 }
+
+func TestRegistrationRequiresAnObservableStartTime(t *testing.T) {
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+	default:
+		t.Skip("native process registration is unavailable")
+	}
+	release, err := registerExecution(func(int) processInfo { return processInfo{} })
+	if release != nil {
+		release()
+	}
+	if err == nil {
+		t.Fatal("registered a marker that a nested request could never detect")
+	}
+}

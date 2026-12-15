@@ -157,16 +157,9 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
 			force = true
 		}
-		result, err := a.reviewAndRun(ctx, query, reply, force)
+		result, err := a.reviewAndRun(ctx, query, &reply, force)
 		if err != nil || result == nil {
 			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if result.ExitCode < 0 || result.ExitCode == 130 {
-			a.UI.Cancel()
-			return nil
 		}
 		if strings.Contains(result.Stderr, runner.NestedAgentError) {
 			return errors.New(runner.NestedAgentError)

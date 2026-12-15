@@ -394,7 +394,12 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		if err != nil {
 			return err
 		}
-		if snapshot.projectOnly() && response.FinishReason != "tool_calls" && !completedResponse(response.FinishReason) {
+		// A provider may return a complete-looking command or tool call even
+		// though it reports a cut-off or filtered response.
+		if response.FinishReason != "tool_calls" && !completedResponse(response.FinishReason) {
+			if !snapshot.projectOnly() {
+				return errors.New("the provider did not finish the response")
+			}
 			response, err = a.retryProjectSummary(ctx, response)
 			if err != nil {
 				return err
@@ -737,9 +742,6 @@ func (a *Application) prepareReply(ctx context.Context, kind, query string, repl
 			}
 		}
 	}
-	if reply.NeedsAgent {
-		return false, errors.New("cannot switch to agent mode during a command retry")
-	}
 	return a.auditRisk(ctx, query, reply)
 }
 
@@ -763,7 +765,7 @@ func (a *Application) resolveVariables(ctx context.Context, reply *model.Reply) 
 }
 
 func (a *Application) confirmAndRun(ctx context.Context, originalQuery string, reply model.Reply, forceConfirm bool) error {
-	result, err := a.reviewAndRun(ctx, originalQuery, reply, forceConfirm)
+	result, err := a.reviewAndRun(ctx, originalQuery, &reply, forceConfirm)
 	if err != nil || result == nil {
 		return err
 	}
@@ -799,7 +801,7 @@ func (a *Application) handleCommandResult(ctx context.Context, originalQuery str
 		return nil
 	}
 	if a.UI.Interactive() {
-		choice, err := a.UI.Choice("examine error? [y/N]: ")
+		choice, err := a.UI.ChoiceContext(ctx, "examine error? [y/N]: ")
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -836,6 +838,9 @@ func (a *Application) interpretCommandResult(ctx context.Context, originalQuery 
 	}
 	if len(response.ToolCalls) > 0 || response.FinishReason == "tool_calls" {
 		return fmt.Errorf("API requested a tool during result interpretation")
+	}
+	if !completedResponse(response.FinishReason) {
+		return errors.New("the provider did not finish the result interpretation")
 	}
 	if strings.TrimSpace(response.Text) == "" {
 		return fmt.Errorf("API returned an empty result interpretation")

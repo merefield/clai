@@ -248,6 +248,19 @@ func TestSharedCommandResultsAreInterpretedImmediately(t *testing.T) {
 	}
 }
 
+func TestIncompleteInterpretationIsNotPresentedOrSaved(t *testing.T) {
+	a, out, _ := contextFixture(t)
+	a.Config.Set("risk_appetite", "1")
+	a.Config.Set("share_command_results", "true")
+	a.Client = &fakeClient{responses: []provider.Response{
+		step("printf result", model.RiskNone), {Text: "partial interpretation", FinishReason: "length"},
+	}}
+	err := a.Run(t.Context(), []string{"--execute", "print the result"})
+	if err == nil || strings.Contains(out.String()+a.History.Render(true), "partial interpretation") {
+		t.Fatalf("saved or displayed an incomplete interpretation: %v / %s", err, out)
+	}
+}
+
 func TestFailedSharedCommandResultsAreAlsoInterpreted(t *testing.T) {
 	client := &fakeClient{responses: []provider.Response{
 		{Text: `{"cmd":"systemctl status example","info":"checks the service","risk":"none","variables":[]}`, FinishReason: "stop"},

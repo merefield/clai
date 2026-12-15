@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 )
 
@@ -27,8 +28,18 @@ func InsideCLAI() bool {
 
 // RegisterExecution is called only when an approved command is about to run.
 func RegisterExecution() (func(), error) {
+	return registerExecution(processLookup())
+}
+
+func registerExecution(lookup func(int) processInfo) (func(), error) {
 	pid := os.Getpid()
-	release, err := registerRequest(requestID(pid, processLookup()(pid).started))
+	started := lookup(pid).started
+	// The ancestor walk deliberately ignores missing timestamps. A marker
+	// with one would report success but could never be recognised.
+	if started == 0 && (runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
+		return nil, fmt.Errorf("cannot run command without CLAI recursion protection: process start time unavailable")
+	}
+	release, err := registerRequest(requestID(pid, started))
 	if err != nil {
 		return nil, fmt.Errorf("cannot run command without CLAI recursion protection: %w", err)
 	}

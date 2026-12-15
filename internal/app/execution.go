@@ -10,9 +10,10 @@ import (
 	"github.com/merefield/clai/internal/runner"
 )
 
-// Both workflows use this gate. A nil result means no command ran, including
-// terminal handoff, refusal and EOF. The caller must not continue a task.
-func (a *Application) reviewAndRun(ctx context.Context, query string, reply model.Reply, forceConfirm bool) (*model.CommandResult, error) {
+// Both workflows use this gate. Edits update the caller's proposal so the
+// agent sees the reviewed command and risk, without any discarded values.
+// A nil result (handoff, refusal, interruption or EOF) must end the task.
+func (a *Application) reviewAndRun(ctx context.Context, query string, reply *model.Reply, forceConfirm bool) (*model.CommandResult, error) {
 	agent := a.requestContext != nil && a.requestContext.agent != nil
 	edited := false
 	for {
@@ -71,11 +72,11 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 					if a.SystemOne == nil {
 						reply.Risk = model.RiskDanger
 					}
-					forceConfirm, err = a.auditRisk(ctx, query, &reply)
+					forceConfirm, err = a.auditRisk(ctx, query, reply)
 					if err != nil {
 						return nil, err
 					}
-					a.UI.Command("Edited command", reply)
+					a.UI.Command("Edited command", *reply)
 					continue
 				}
 				if a.History != nil {
@@ -125,6 +126,13 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{
 		Edited: edited, Agent: agent, BeforeOutput: a.UI.CommandOutput(),
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if agent && (result.ExitCode < 0 || result.ExitCode == 130) {
+		a.UI.Cancel()
+		return nil, nil
+	}
 	if result.ExitCode == 0 {
 		a.UI.OK("[ok]")
 	} else {

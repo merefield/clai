@@ -207,7 +207,11 @@ func TestAgentOfferCannotEscalateExplicitModesOrToolResults(t *testing.T) {
 			err := a.Run(ctx, args)
 			last := client.requests[len(client.requests)-1]
 			eligible := mode == "mixed" || mode == "incomplete" || mode == "fragment"
-			if err == nil || !strings.Contains(err.Error(), "cannot switch") || last.AllowAgentOffer != eligible || len(a.Runner.(*fakeRunner).calls) > 0 || strings.Contains(out.String(), "allow agent mode") {
+			want := "cannot switch"
+			if mode == "incomplete" {
+				want = "did not finish"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || last.AllowAgentOffer != eligible || len(a.Runner.(*fakeRunner).calls) > 0 || strings.Contains(out.String(), "allow agent mode") {
 				t.Fatalf("bad escalation: %v / %s", err, out)
 			}
 		})

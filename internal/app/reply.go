@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"sort"
@@ -24,19 +25,25 @@ func ParseReply(text string) (model.Reply, error) {
 		text = strings.TrimSuffix(strings.TrimSpace(text), "```")
 	}
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+	// Duplicate keys must never turn an agent offer into an ordinary
+	// command, or replace a higher risk label with a lower one.
+	if err := jsonv2.Unmarshal([]byte(text), &raw); err != nil {
 		start, end := strings.IndexByte(text, '{'), strings.LastIndexByte(text, '}')
-		if start < 0 || end <= start || json.Unmarshal([]byte(text[start:end+1]), &raw) != nil {
+		if start < 0 || end <= start || jsonv2.Unmarshal([]byte(text[start:end+1]), &raw) != nil {
 			return model.Reply{}, fmt.Errorf("parse structured reply: %w", err)
 		}
 	}
 	normalized := map[string]json.RawMessage{}
 	for key, value := range raw {
-		normalized[strings.Join(strings.Fields(key), "")] = value
+		key = strings.ToLower(strings.Join(strings.Fields(key), ""))
+		if _, exists := normalized[key]; exists {
+			return model.Reply{}, fmt.Errorf("ambiguous reply field %q", key)
+		}
+		normalized[key] = value
 	}
 	b, _ := json.Marshal(normalized)
 	var reply model.Reply
-	if err := json.Unmarshal(b, &reply); err != nil {
+	if err := jsonv2.Unmarshal(b, &reply); err != nil {
 		return model.Reply{}, err
 	}
 	reply.Command = strings.TrimSpace(reply.Command)

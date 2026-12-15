@@ -281,10 +281,14 @@ func (c *Console) Choice(label string) (string, error) {
 
 func (c *Console) ChoiceContext(ctx context.Context, label string) (string, error) {
 	value, err := c.PromptContext(ctx, label)
-	if value == "" {
-		return "", err
+	value = strings.ToLower(value)
+	// Accept the displayed key or its full word. A pasted command such as
+	// "yarn test" must not count as approval just because it starts with y.
+	switch value {
+	case "yes", "no", "edit", "copy", "terminal":
+		value = value[:1]
 	}
-	return strings.ToLower(value[:1]), err
+	return value, err
 }
 
 func (c *Console) Spinner(ctx context.Context, title string) func() {

@@ -279,7 +279,7 @@ Project file access still needs separate permission for the displayed root. In t
 - **Stopping.** Decline a prompt or press Ctrl+C to stop. On Unix, Ctrl+C gives the foreground group half a second to clean up. CLAI then sends SIGTERM and waits another quarter of a second before forcing remaining processes in that group to stop. Processes that have detached from that group can survive. A shell handoff also ends the task. CLAI asks before repeating a command without new evidence and blocks duplicate reads between commands. External MCP calls are disabled throughout the task.
 - **Ten actions per task.** Each proposal, syntax repair or individual read counts, including reads requested together. With project tools available, if the first reply contains no action or proposes a tool name as a command, CLAI spends one action checking for a missed read. The existing project and skill read limits still apply. At ten, CLAI requests a final summary with tools and execution disabled.
 - **Nested requests.** Agent mode checks Bash command positions for direct calls to CLAI. The CLI also checks for a live CLAI ancestor, even under a different executable name or when a script clears its environment. Just before execution, Linux and macOS lock an empty temporary file under `/tmp`. Windows uses a named event and checks process creation times. These checks also cover ordinary commands and depend on the operating system exposing the parent processes. If registration fails, CLAI stops before execution. Questions, history and clipboard access need no registration.
-- **Sharing and history.** The model receives the actual commands, including edits and filled values, exit codes and the last `result_lines` lines of stdout and stderr, capped at 64 KiB per stream. If configured, System One also receives the request, proposed commands, risk labels and explanations, which may quote files or command output. CLAI saves the request and final answer in local history. It keeps intermediate steps and raw results out of history, though the answer may quote them. Each model round can incur charges.
+- **Sharing and history.** The model receives the command that ran, including any edits and filled values, its exit code and the last `result_lines` lines of stdout and stderr, capped at 64 KiB per stream. If you edit a command, the next step uses the edited version. If configured, System One checks each proposal before you see it, including the original and each edit. It receives the request, command, risk label and explanation, which may quote files or command output. CLAI saves the request and final answer in local history. It keeps intermediate steps and raw results out of history, though the answer may quote them. Each model round can incur charges.
 
 > [!CAUTION]
 > Bash commands run with your account's permissions and can access files outside the project. The [project reader's exclusions](#ask-about-a-project) apply only to its built-in tools. Files and command output can contain secrets or misleading instructions. Use `risk_appetite=0` to review every command and use `--project` for read-only help.
@@ -437,10 +437,10 @@ Suggested commands are displayed by risk:
 
 When confirmation is required, CLAI offers `execute command? [y/e/c/t/N]`.
 
-- `y` runs the command.
-- `e` lets you replace the proposed command before it runs.
-- `c` copies the command to the clipboard and shows the same prompt again.
-- `t` exits CLAI and prepares the command for review in your shell, without executing it.
+- `y` or `yes` approves the command. CLAI checks the whole response, so pasting `yarn test` cannot grant approval.
+- `e` or `edit` lets you replace the proposed command before it runs.
+- `c` or `copy` copies the command to the clipboard and shows the same prompt again.
+- `t` or `terminal` exits CLAI and prepares the command for review in your shell, without executing it.
 - Enter or any other answer cancels.
 
 `risk_appetite` controls automatic execution after the command and explanation have been displayed:
@@ -464,6 +464,8 @@ Risk is model-generated guidance, not a security boundary. Read every proposed o
 Use `c` at an execution or shell-handoff prompt. The execution prompt stays open after copying. The handoff prompt returns you to your shell after copying. After a one-shot request, run `clai copy`. In an interactive CLAI session, enter `/copy`. Copying works locally without an API key.
 
 Copy uses the latest recorded request, including an edited command, a command that ran with result sharing off, a declined proposal, or a shell example from an advice-only reply. For Markdown advice with several tagged shell code blocks, it uses the last shell block. A prose-only request leaves nothing to copy.
+
+During an agent task, use `c` at the approval prompt to copy a particular step. After the task, `clai copy` can copy a shell example from the final summary. Intermediate commands stay out of saved history.
 
 CLAI uses the local clipboard when available through `pbcopy` on macOS, PowerShell on Windows or WSL, `wl-copy` on Wayland, and `xclip` or `xsel` on X11. Over SSH, or when a local helper is unavailable, it can send an OSC 52 clipboard request to the visible terminal. Terminal and tmux settings determine whether that request reaches your clipboard.
 

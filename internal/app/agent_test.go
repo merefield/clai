@@ -163,6 +163,23 @@ func TestAgentStopsOnDeclineOrEscalatedRisk(t *testing.T) {
 	}
 }
 
+func TestAgentRequiresAnExplicitYesAtEachApproval(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		runs  int
+	}{
+		{"yarn test\ny\n", 0},
+		{"yes\nyesterday\n", 0},
+		{"Y\nYES\n", 1},
+	} {
+		a, _, r, _ := agentFixture(t, tc.input, step("printf approved", model.RiskDanger), summary())
+		a.Config.Set("confirm_dangerous_commands", "true")
+		if err := runTask(t, a); err != nil || len(r.calls) != tc.runs {
+			t.Errorf("input %q: ran %v, error %v", tc.input, r.calls, err)
+		}
+	}
+}
+
 func TestAgentChecksRepairAndAuditsEditBeforeRunning(t *testing.T) {
 	a, c, r, out := agentFixture(t, "e\nprintf changed\ny\n", step("if true", model.RiskNone), step("printf repaired", model.RiskNone), summary())
 	a.Config.Set("risk_appetite", "0")
@@ -184,6 +201,47 @@ func TestAgentChecksRepairAndAuditsEditBeforeRunning(t *testing.T) {
 	}
 	if len(c.requests) != 3 || !strings.Contains(requestText(c.requests[1]), "unexpected EOF") || !strings.Contains(requestText(c.requests[2]), `"edited":true`) || !strings.Contains(requestText(c.requests[2]), `"command":"printf changed"`) || strings.Count(out.String(), "execute command?") != 2 {
 		t.Fatalf("unexpected agent repair or edit %s", out)
+	}
+}
+
+func TestAgentSyntaxRepairUsesSameConservativeRiskAsFirstProposal(t *testing.T) {
+	const unknown = " none "
+	for _, repair := range []bool{false, true} {
+		t.Run(fmt.Sprint(repair), func(t *testing.T) {
+			responses := []provider.Response{step("printf verified", unknown), summary()}
+			if repair {
+				responses = append([]provider.Response{step("if true", model.RiskNone)}, responses...)
+			}
+			a, _, r, out := agentFixture(t, "n\n", responses...)
+			a.Config.Set("risk_appetite", "2")
+			r.check = func(command string) (string, error) {
+				if command == "if true" {
+					return "syntax error", nil
+				}
+				return "", nil
+			}
+			if err := runTask(t, a); err != nil || len(r.calls) != 0 || !strings.Contains(out.String(), "DANGER ZONE") {
+				t.Fatalf("unknown risk was not treated as red: %v / %v / %s", err, r.calls, out)
+			}
+		})
+	}
+}
+
+func TestAgentReplaysOnlyTheEditedCommandAndItsFinalRisk(t *testing.T) {
+	first := provider.Response{Text: `{"cmd":"printf {{value}}","info":"Prints {{value}}","risk":"none","variables":[{"name":"value","prompt":"Value"}]}`}
+	a, client, r, _ := agentFixture(t, "discarded-value\ne\nprintf replacement\ny\ny\n", first, summary())
+	a.Config.Set("risk_appetite", "0")
+	if err := runTask(t, a); err != nil || !slices.Equal(r.calls, []string{"printf replacement"}) {
+		t.Fatalf("approval failed: %v / %v", err, r.calls)
+	}
+	messages := client.requests[1].Messages
+	var proposal model.Reply
+	if err := json.Unmarshal([]byte(messages[len(messages)-2].ContentText()), &proposal); err != nil {
+		t.Fatal(err)
+	}
+	if proposal.Command != r.calls[0] || proposal.Risk != model.RiskDanger ||
+		strings.Contains(requestText(client.requests[1])+a.History.Render(true), "discarded-value") {
+		t.Fatalf("obsolete proposal or filled value sent after editing: %+v", proposal)
 	}
 }
 
@@ -248,13 +306,16 @@ func TestAgentStopsOnInterruptOrTerminalRequest(t *testing.T) {
 		{"signal", "my-app", model.CommandResult{Command: "my-app", ExitCode: -1}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, c, r, _ := agentFixture(t, "n\n", step(tc.cmd, model.RiskNone))
+			a, c, r, out := agentFixture(t, "n\n", step(tc.cmd, model.RiskNone))
 			r.results = []model.CommandResult{tc.result}
 			if err := runTask(t, a); err != nil {
 				t.Fatal(err)
 			}
 			if len(r.calls) != tc.executed || len(c.requests) != 1 || len(a.requestContext.observations.Messages) != 0 {
 				t.Fatalf("continued %v %v", r.calls, c.requests)
+			}
+			if (tc.name == "interrupt" || tc.name == "signal") && (!strings.Contains(out.String(), "[cancel]") || strings.Contains(out.String(), "[error]")) {
+				t.Fatalf("conflicting status on cancellation: %s", out)
 			}
 		})
 	}

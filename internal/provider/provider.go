@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -362,7 +363,8 @@ func splitSystem(messages []model.Message, assistantRole string) (string, []mode
 
 func (c *HTTPClient) parse(body []byte) (Response, error) {
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
+	// Reject duplicate names before converting structured content to maps.
+	if err := jsonv2.Unmarshal(body, &raw); err != nil {
 		return Response{}, err
 	}
 	switch c.kind {
@@ -383,7 +385,11 @@ func (c *HTTPClient) parse(body []byte) (Response, error) {
 		}
 		if isOllama(c.config.API) {
 			message, _ := raw["message"].(map[string]any)
-			return Response{Text: contentString(message["content"]), FinishReason: stringField(raw, "done_reason"), ToolCalls: parseToolCalls(message["tool_calls"])}, nil
+			finish := stringField(raw, "done_reason")
+			if raw["done"] == false {
+				finish = "incomplete"
+			}
+			return Response{Text: contentString(message["content"]), FinishReason: finish, ToolCalls: parseToolCalls(message["tool_calls"])}, nil
 		}
 		choices, _ := raw["choices"].([]any)
 		if len(choices) == 0 {
@@ -402,8 +408,14 @@ func parseResponses(raw map[string]any) (Response, error) {
 	}
 	var text strings.Builder
 	var calls []model.ToolCall
+	finish := stringField(raw, "status")
 	for index, item := range output {
 		object, _ := item.(map[string]any)
+		if object["type"] == "message" || object["type"] == "function_call" {
+			if status := stringField(object, "status"); status != "" && status != "completed" && (finish == "" || finish == "completed") {
+				finish = "incomplete"
+			}
+		}
 		switch object["type"] {
 		case "message":
 			content, _ := object["content"].([]any)
@@ -424,7 +436,6 @@ func parseResponses(raw map[string]any) (Response, error) {
 			calls = append(calls, model.ToolCall{ID: id, Type: "function", Function: model.FunctionCall{Name: contentString(object["name"]), Arguments: contentString(object["arguments"])}})
 		}
 	}
-	finish := stringField(raw, "status")
 	if details, ok := raw["incomplete_details"].(map[string]any); finish == "incomplete" && ok && details["reason"] == "max_output_tokens" {
 		finish = "length"
 	}
