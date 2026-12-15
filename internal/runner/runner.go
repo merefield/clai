@@ -24,6 +24,8 @@ const (
 
 const truncationMarker = "[earlier output truncated]\n"
 
+var errInterrupted = errors.New("command interrupted")
+
 type Runner interface {
 	CheckSyntax(context.Context, string) (diagnostic string, err error)
 	Run(context.Context, string, RunOptions) model.CommandResult
@@ -53,11 +55,11 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 	}
 	cmd.Stdout = io.MultiWriter(writerOrDiscard(r.Stdout), stdout)
 	cmd.Stderr = io.MultiWriter(writerOrDiscard(r.Stderr), stderr)
-	restore, err := prepareTerminal(cmd, r.Stdin, options.Agent)
+	restore, err := prepareTerminal(cmd, r.Stdin)
 	if err != nil {
 		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited}
 	}
-	err = cmd.Run()
+	err = runPrepared(cmd, options.Agent)
 	// A successful shell can leave a background descendant holding its output
 	// pipes open. WaitDelay closes those pipes and reports ErrWaitDelay; the
 	// command itself still succeeded in that case.
@@ -71,7 +73,9 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 	exitCode := 0
 	if err != nil {
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if errors.Is(err, errInterrupted) {
+			exitCode = 130
+		} else if errors.As(err, &exit) {
 			exitCode = exit.ExitCode()
 		} else {
 			exitCode = 1

@@ -2,7 +2,6 @@ package runner
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -21,14 +20,12 @@ func processLookup() func(int) processInfo {
 			return processInfo{}
 		}
 		fields := strings.Fields(stat[right+1:])
-		if len(fields) < 2 {
+		if len(fields) < 20 {
 			return processInfo{}
 		}
 		parent, _ := strconv.Atoi(fields[1])
-		name := stat[left+1 : right]
-		if path, err := os.Readlink(dir + "/exe"); err == nil {
-			name = filepath.Base(strings.TrimSuffix(path, " (deleted)"))
-		}
-		return processInfo{parent, name}
+		// Field 22 is the process start time in ticks since boot.
+		started, _ := strconv.ParseUint(fields[19], 10, 64)
+		return processInfo{parent: parent, started: started}
 	}
 }

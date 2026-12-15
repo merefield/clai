@@ -8,6 +8,6 @@ func processLookup() func(int) processInfo {
 		if err != nil || p == nil {
 			return processInfo{}
 		}
-		return processInfo{int(p.Eproc.Ppid), unix.ByteSliceToString(p.Proc.P_comm[:])}
+		return processInfo{parent: int(p.Eproc.Ppid), started: uint64(p.Proc.P_starttime.Nano())}
 	}
 }

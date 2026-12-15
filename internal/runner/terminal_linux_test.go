@@ -22,6 +22,7 @@ func TestTerminalHelper(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	mode, agent := strings.CutPrefix(mode, "agent-")
 	input := os.Stdin
 	if mode == "reply-high-fd" {
 		var err error
@@ -65,10 +66,10 @@ func TestTerminalHelper(t *testing.T) {
 	if mode == "interrupt" {
 		command = `printf 'CHILD_READY\n'; sleep 30`
 	}
-	agent := strings.HasPrefix(mode, "agent-")
-	if agent {
-		status := strings.TrimPrefix(mode, "agent-")
-		command = fmt.Sprintf(`trap 'exit %s' INT; printf 'CHILD_READY\n'; IFS= read -r answer`, status)
+	if mode == "ignores" {
+		command = `trap '' INT TERM; printf 'CHILD_READY\n'; sleep 1; printf AFTER_INTERRUPT`
+	} else if mode == "0" || mode == "2" {
+		command = fmt.Sprintf(`trap 'exit %s' INT; printf 'CHILD_READY\n'; IFS= read -r answer`, mode)
 	}
 	if mode == "eof" {
 		command = `printf 'CHILD_READY\n'; if IFS= read -r answer; then exit 2; fi`
@@ -77,7 +78,7 @@ func TestTerminalHelper(t *testing.T) {
 		t.Setenv("PATH", "")
 	}
 	result := runner.Run(ctx, command, RunOptions{Agent: agent})
-	if agent && result.ExitCode != 130 {
+	if (mode == "0" || mode == "2" || mode == "ignores") && (result.ExitCode != 130 || strings.Contains(result.Stdout, "AFTER_INTERRUPT") || ctx.Err() != nil) {
 		t.Fatalf("lost terminal interrupt: %#v", result)
 	}
 	if (mode == "cancel" || mode == "interrupt" || mode == "start-failure") && result.ExitCode == 0 {
@@ -102,7 +103,7 @@ func TestTerminalHelper(t *testing.T) {
 }
 
 func TestTerminalHandoff(t *testing.T) {
-	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "agent-0", "agent-2", "eof", "start-failure"} {
+	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "agent-reply", "agent-cancel", "agent-0", "agent-2", "agent-ignores", "eof", "start-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 			if err != nil {
@@ -134,7 +135,8 @@ func TestTerminalHandoff(t *testing.T) {
 			slave.Close()
 			// Send both lines together to catch prompt read-ahead stealing input.
 			input := "y\n"
-			if mode == "reply" || mode == "reply-high-fd" {
+			reply := mode == "reply" || mode == "reply-high-fd" || mode == "agent-reply"
+			if reply {
 				input += "yes\n"
 			}
 			if _, err := master.WriteString(input); err != nil {
@@ -153,7 +155,7 @@ func TestTerminalHandoff(t *testing.T) {
 					output.WriteByte(b)
 					if !ready && strings.Contains(output.String(), "CHILD_READY\r\n") {
 						ready = true
-						if mode == "interrupt" || strings.HasPrefix(mode, "agent-") {
+						if mode == "interrupt" || mode == "agent-0" || mode == "agent-2" || mode == "agent-ignores" {
 							master.Write([]byte{3})
 						}
 						if mode == "eof" {
@@ -173,7 +175,7 @@ func TestTerminalHandoff(t *testing.T) {
 			if err != nil || !strings.Contains(output, "HANDOFF_OK") {
 				t.Fatalf("helper: %v\n%s", err, output)
 			}
-			if (mode == "reply" || mode == "reply-high-fd") && !strings.Contains(output, "ANSWER:yes") {
+			if reply && !strings.Contains(output, "ANSWER:yes") {
 				t.Fatalf("lost child input: %s", output)
 			}
 		})

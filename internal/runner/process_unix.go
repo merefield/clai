@@ -18,7 +18,11 @@ func configureCommand(cmd *exec.Cmd) {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
 		}
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		group := cmd.SysProcAttr.Pgid
+		if group == 0 {
+			group = cmd.Process.Pid
+		}
+		err := syscall.Kill(-group, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}
