@@ -30,6 +30,7 @@ system_one_key=
 system_one_api=https://api.typesafe.ai/v1/systemone
 system_one_model=jev-latest
 use_tools=false
+project_files_enabled=true
 share_command_results=false
 result_lines=20
 confirm_dangerous_commands=true
@@ -66,6 +67,7 @@ type Config struct {
 	SystemOneAPI             string
 	SystemOneModel           string
 	UseTools                 bool
+	ProjectFilesEnabled      bool
 	ShareCommandResults      bool
 	ResultLines              int
 	ConfirmDangerousCommands bool
@@ -179,6 +181,7 @@ func (c *Config) refresh() {
 	c.SystemOneAPI = stringValue(c.values["system_one_api"], "https://api.typesafe.ai/v1/systemone")
 	c.SystemOneModel = stringValue(c.values["system_one_model"], "jev-latest")
 	c.UseTools = boolValue(c.values["use_tools"], false)
+	c.ProjectFilesEnabled = boolValue(c.values["project_files_enabled"], true)
 	c.ShareCommandResults = boolValue(c.values["share_command_results"], false)
 	c.ResultLines = intValue(c.values["result_lines"], 20, 1)
 	c.ConfirmDangerousCommands = boolValue(c.values["confirm_dangerous_commands"], true)

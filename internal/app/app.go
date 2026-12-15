@@ -13,6 +13,7 @@ import (
 	"github.com/merefield/clai/internal/history"
 	"github.com/merefield/clai/internal/mcptools"
 	"github.com/merefield/clai/internal/model"
+	"github.com/merefield/clai/internal/projectfiles"
 	"github.com/merefield/clai/internal/provider"
 	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/skills"
@@ -106,6 +107,9 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 		}
 	}
 	if requestedKind != "" && strings.TrimSpace(strings.Join(args, " ")) == "" {
+		if requestedKind == "project" {
+			return fmt.Errorf("usage: clai --project <question>")
+		}
 		if requestedKind == "execute" {
 			return fmt.Errorf("usage: clai --execute <request>")
 		}
@@ -298,6 +302,10 @@ func (a *Application) clearHistory() error {
 }
 
 func (a *Application) process(ctx context.Context, query, requestedKind string) error {
+	explicitProject := requestedKind == "project"
+	if explicitProject {
+		requestedKind = "question"
+	}
 	kind, err := a.routeIntent(ctx, query, requestedKind)
 	if err != nil {
 		return err
@@ -306,7 +314,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		return a.clearHistory()
 	}
 	allowTools := kind != "how_to"
-	if allowTools {
+	if allowTools && !explicitProject {
 		if err := a.ensureToolsLoaded(ctx); err != nil {
 			return err
 		}
@@ -327,13 +335,19 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		snapshot.Close()
 		a.requestContext = previousContext
 	}()
-	a.History.AppendText("user", query)
-	var definitions []model.ToolDefinition
-	if allowTools {
-		definitions = a.toolDefinitions()
+	if err := a.prepareProject(kind, explicitProject); err != nil {
+		return err
 	}
+	a.History.AppendText("user", query)
 	previousResponseID := ""
 	for round := 0; round < 9; round++ {
+		if snapshot.projectOnly() {
+			kind = "question"
+		}
+		var definitions []model.ToolDefinition
+		if allowTools {
+			definitions = a.toolDefinitions()
+		}
 		messages := a.messages(kind)
 		stop := a.UI.Spinner(ctx, "Thinking...")
 		response, err := a.Client.Complete(ctx, provider.Request{Messages: messages, Tools: definitions, PreviousResponseID: previousResponseID})
@@ -349,21 +363,16 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 				return fmt.Errorf("API requested tools without supplying tool calls")
 			}
 			previousResponseID = response.ID
-			a.History.AppendToolCalls(response.ToolCalls)
-			for _, call := range response.ToolCalls {
-				output, toolErr := a.runTool(ctx, call)
-				if toolErr != nil {
-					output = "tool error: " + toolErr.Error()
-				}
-				a.History.AppendToolResult(call.ID, output)
-				if call.Function.Name == skills.ReferenceToolName {
-					snapshot.redact = append(snapshot.redact, len(a.History.Messages)-1)
-				}
+			if proceed, err := a.runToolRound(ctx, response.ToolCalls); err != nil || !proceed {
+				return err
 			}
 			continue
 		}
 		if strings.TrimSpace(response.Text) == "" {
 			return fmt.Errorf("API returned an empty assistant message")
+		}
+		if snapshot.projectOnly() && !snapshot.project.observed {
+			a.UI.Info("No project file results were obtained for this answer.")
 		}
 		reply := parseReplyOrText(response.Text)
 		if (kind == "execute" || kind == "how_to") && reply.Command == "" {
@@ -537,7 +546,16 @@ func (a *Application) messages(kind string) []model.Message {
 	if kind == "how_to" {
 		capability = "CLAI tools are unavailable while preparing shell instructions."
 	}
+	if a.requestContext.projectOnly() {
+		capability = "Answer this project question using only the available read-only tools. Shell execution and external tools are disabled."
+	}
 	system := systemPrompt(a.Config.Path, a.History.Path, capability) + " " + queryGuidance(kind, configuredQuery(a.Config, kind))
+	if (kind == "auto" || kind == "question") && a.requestContext != nil && a.requestContext.project != nil {
+		system += " " + projectGuidance
+		if a.requestContext.project.reader.Remaining() == 0 {
+			system += " File call limit reached. Answer using the evidence already supplied."
+		}
+	}
 	local := a.requestContext.message(kind)
 	if local != "" {
 		system += " " + localContextPolicy
@@ -552,6 +570,9 @@ func (a *Application) messages(kind string) []model.Message {
 		}
 	}
 	messages = append(messages, a.History.Messages...)
+	if a.requestContext.projectOnly() {
+		messages = append(messages, a.requestContext.project.observations.Messages...)
+	}
 	return messages
 }
 
@@ -575,11 +596,15 @@ func (a *Application) toolDefinitions() []model.ToolDefinition {
 	definitions := []model.ToolDefinition{}
 	if a.requestContext != nil {
 		definitions = append(definitions, a.requestContext.internal.Definitions()...)
+		if p := a.requestContext.project; p != nil && p.reader.Remaining() > 0 {
+			definitions = append(definitions, p.tools.Definitions()...)
+		}
 	}
-	if a.Config.UseTools {
+	if a.Config.UseTools && !a.requestContext.projectOnly() {
 		for _, definition := range a.Tools.Definitions() {
 			function, _ := definition["function"].(map[string]any)
-			if function["name"] != skills.ReferenceToolName {
+			name, _ := function["name"].(string)
+			if name != skills.ReferenceToolName && !projectfiles.Reserved(name) {
 				definitions = append(definitions, definition)
 			}
 		}
@@ -590,6 +615,12 @@ func (a *Application) toolDefinitions() []model.ToolDefinition {
 func (a *Application) runTool(ctx context.Context, call model.ToolCall) (string, error) {
 	if call.Function.Name == skills.ReferenceToolName {
 		return a.runInternalTool(ctx, call)
+	}
+	if projectfiles.Reserved(call.Function.Name) {
+		return a.runProjectTool(ctx, call)
+	}
+	if a.requestContext.projectOnly() {
+		return "", fmt.Errorf("external tools are unavailable during project reading")
 	}
 	if !a.Config.UseTools {
 		return "", fmt.Errorf("external tools are disabled by use_tools=false")

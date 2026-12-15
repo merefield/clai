@@ -1,0 +1,82 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/merefield/clai/internal/model"
+	"github.com/merefield/clai/internal/projectfiles"
+	"github.com/merefield/clai/internal/provider"
+	"github.com/merefield/clai/internal/systemone"
+	"github.com/merefield/clai/internal/ui"
+)
+
+// A terminal matters here. A pipe containing "y" must never opt users in.
+func TestTerminalProjectQuestion(t *testing.T) {
+	for _, mode := range []string{"auto", "routed", "question", "decline"} {
+		t.Run(mode, func(t *testing.T) {
+			a, out, root := contextFixture(t)
+			contextFile(t, filepath.Join(root, "README.md"), "Run make serve to start the app.")
+			fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			master := os.NewFile(uintptr(fd), "project-pty")
+			defer master.Close()
+			if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+				t.Fatal(err)
+			}
+			number, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|unix.O_NOCTTY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer slave.Close()
+			a.UI = ui.New(slave, out, out, true)
+			a.Config.Set("risk_appetite", "2")
+			a.Config.Set("use_tools", "true")
+			a.Tools = testTools(t, fakeTool{})
+			args := strings.Fields(projectQuestion)
+			answer := "y\nn\n"
+			switch mode {
+			case "routed":
+				a.SystemOne = &fakeSystemOne{intent: systemone.IntentDecision{Intent: systemone.IntentQuestion, Confidence: 1}}
+			case "question":
+				args = append([]string{"--question"}, args...)
+			case "decline":
+				answer = "n\n"
+			}
+			if _, err := master.WriteString(answer); err != nil {
+				t.Fatal(err)
+			}
+			client := &fakeClient{tools: true, responses: []provider.Response{
+				{ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
+				{Text: `{"cmd":"make serve","info":"See the README for startup instructions.","risk":"none","variables":[]}`},
+			}}
+			a.Client = client
+			if err := a.Run(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.requests[0].Tools) != 4 || strings.Count(out.String(), "allow read-only project access?") != 1 || len(a.Runner.(*fakeRunner).calls) > 0 {
+				t.Fatalf("unexpected tools, prompt or execution: %v / %s", client.requests[0].Tools, out)
+			}
+			if mode == "decline" {
+				if len(client.requests) != 1 || !strings.Contains(out.String(), "[cancel]") {
+					t.Fatalf("continued after decline: %s", out)
+				}
+				return
+			}
+			if len(client.requests) != 2 || len(client.requests[1].Tools) != 3 || !strings.Contains(requestText(client.requests[1]), "Run make serve to start") || !strings.Contains(out.String(), "See the README") {
+				t.Fatalf("project read did not produce a read-only continuation: %s", out)
+			}
+		})
+	}
+}

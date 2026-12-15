@@ -147,6 +147,9 @@ func TestRouteIntentUsesChoiceQuestion(t *testing.T) {
 		t.Fatalf("intent question = %#v", intent)
 	}
 	criteria := intent["criteria"].(map[string]any)
+	if !strings.Contains(criteria[IntentQuestion].(string), "read the README") {
+		t.Fatalf("project reading should route to questions: %v", criteria)
+	}
 	if !strings.Contains(criteria[IntentHowTo].(string), "how to uninstall this") {
 		t.Fatalf("missing how-to routing guidance: %v", criteria)
 	}

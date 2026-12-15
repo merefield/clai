@@ -30,7 +30,7 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 	return &cobra.Command{
 		Use:                "clai [request...]",
 		Short:              "AI-powered terminal assistant",
-		Long:               "AI-powered terminal assistant. Use clai --question <question> for an answer or clai --execute <request> for a command proposal governed by your risk policy. Use clai copy to copy the latest command. Use --skill NAME to select a local Agent Skill. Inspect context with clai context show or clai skills --help without an API key.",
+		Long:               "AI-powered terminal assistant. Use clai --question <question> for an answer or clai --execute <request> for a command proposal governed by your risk policy. Use clai --project <question> to allow read-only project searches and share excerpts with your provider for one request. Use clai copy to copy the latest command. Use --skill NAME to select a local Agent Skill. Inspect context with clai context show or clai skills --help without an API key.",
 		Version:            app.CurrentVersion(),
 		DisableFlagParsing: true,
 		SilenceErrors:      true,

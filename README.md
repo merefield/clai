@@ -28,6 +28,7 @@ clai how much is 3 times pi
 - Optional error analysis after a command fails
 - Persistent conversation history with configurable retention
 - Opt-in command-result sharing with output truncation
+- [Read-only project questions](#ask-about-a-project) with permission to list, search and read files for one request
 - Hot-loaded MCP tool servers exposed through provider function calling
 - A standalone Go Wikipedia server that doubles as a copyable plugin tutorial
 - Shell integration for unquoted `*` and `?` in Bash and zsh
@@ -174,6 +175,49 @@ clai --question "how do I show hidden files?"
 clai --execute show hidden files
 ```
 
+### Ask about a project
+
+From your checkout, try the following request in a terminal.
+
+```bash
+clai read the readme and summarise how to run this application
+```
+
+When the model requests a file for the first time, CLAI shows the project directory and provider host. Type `y` to allow project access for this request. Press Enter to cancel. For example, a project with a separate setup guide might produce this exchange.
+
+```text
+  allow read-only project access? [y/N]: y
+  Read "README.md"
+  Searched "docs"
+  Read "docs/setup.md"
+
+  Run npm ci followed by npm run dev. The setup guide lists
+  http://localhost:3000 as the development URL.
+```
+
+CLAI displays the commands in the answer for you to review. Once a project tool is requested, the rest of that request is read-only. CLAI blocks shell execution and external MCP calls, even at the highest risk appetite. Use a separate `clai --execute` request to run a command.
+
+Use **`--project`** to grant access up front for one read-only question. This also works with redirected input, where CLAI skips automatic file access and its prompt. The flag bypasses intent routing and external MCP discovery.
+
+```bash
+clai --project "Which prerequisites does the README list?"
+clai --project "Where is the development port configured? Cite the files."
+clai --project "Compare the startup script in package.json with the setup guide."
+```
+
+Ordinary requests and `--question` can ask for access in a terminal. `--execute` and generic shell examples use their existing command workflows. Set `project_files_enabled=false` to disable these three tools, including `--project`. Neither `use_tools` nor `share_command_results` needs to be enabled. A model with tool calling is required through the OpenAI, OpenAI-compatible or Ollama adapter.
+
+| Built-in tool | What the provider can request |
+| --- | --- |
+| `list_files` | List one directory, optionally filtering names with a glob such as `*.md`. |
+| `search_files` | Find literal text recursively, ignoring case. Results include relative paths, line numbers and short excerpts. |
+| `read_file` | Read up to 200 lines of a UTF-8 file, optionally starting and ending at specific line numbers. Long results include the next line to request. |
+
+Paths start at the nearest Git root, or the current directory outside a Git checkout. Run inside a project below your home directory or filesystem root if either would be the search root. CLAI skips symlinks, dotfiles and hidden directories, common credential and key filenames, its config and history, `node_modules`, `vendor` and `__pycache__`. It reads only regular text files up to 1 MiB. Each request allows eight project tool calls with up to 32 KiB of encoded results per call. Listings and searches examine up to 2,048 entries and return up to 64 results. A search reads at most 8 MiB. Truncated results can be narrowed by directory, filename glob or line range.
+
+> [!IMPORTANT]
+> Grant access only for projects you are willing to share with your response provider. The model can request multiple files under the displayed root. Filename exclusions cannot detect every secret, and Git ignore rules do not control access. CLAI keeps raw project tool calls and results out of local history. The question and final answer are saved as usual, so quoted excerpts can appear there. Each model round may incur provider charges.
+
 ### Markdown responses
 
 CLAI formats answers and command explanations as Markdown when standard output is a terminal. Headings, bold and italic text, lists, task lists, quotations, inline code, fenced code blocks, links, and tables become readable terminal output. For example:
@@ -199,6 +243,7 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 | `clai setup` | Run the configuration wizard. |
 | `clai --setup` | Compatibility alias for `setup`. |
 | `clai --question <question>` | Answer-only mode using `question_query`, with or without System One; proposed shell commands are not executed. |
+| `clai --project <question>` | Grant read-only project access for one question, including when input is redirected. |
 | `clai --execute <request>` | Request a command directly, bypassing intent routing. Syntax checks, risk auditing, and approval still apply. |
 | `clai copy` | Copy the command or shell example from the latest recorded request. |
 | `clai --show-history` | Render persisted conversation history. |
@@ -633,7 +678,8 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `system_one_key` | empty | Optional System One-compatible API credential for typed intent routing and risk auditing. |
 | `system_one_api` | `https://api.typesafe.ai/v1/systemone` | System One-compatible HTTPS evaluation endpoint. Used only when key, API, and model are all present. Redirects must remain on the configured HTTPS origin (same host and port). |
 | `system_one_model` | `jev-latest` | System One model used for typed judgments. |
-| `use_tools` | `false` | Enable external MCP discovery and invocation; the restricted internal skill reference reader is independent. |
+| `use_tools` | `false` | Enable external MCP discovery and invocation. Internal project and skill readers operate independently. |
+| `project_files_enabled` | `true` | Allow CLAI to request permission to read project files and accept `--project` for one question. |
 | `share_command_results` | `false` | Send bounded command results for immediate model interpretation and retain them for later context. |
 | `result_lines` | `20` | Maximum recent stdout and stderr lines stored for each shared result. |
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |
@@ -869,6 +915,7 @@ CLAI keeps orchestration separate from operating-system and provider boundaries:
 | `internal/history` | JSON history, retention, rendering, clearing, and atomic persistence. |
 | `internal/model` | Shared typed messages, tool calls, replies, risks, and command results. |
 | `internal/provider` | Native HTTP payloads, authentication, response parsing, and provider-specific structured output. |
+| `internal/projectfiles` | Bounded project listings, text search, line-range reads and file exclusions. |
 | `internal/runner` | Context-aware Bash execution, live output, capture, and result truncation. |
 | `internal/ui` | Inline terminal styling, prompts, secret input, setup, confirmations, and spinner. |
 | `pkg/tool` | Internal adapter contract, validation, provider definitions, dispatch, and result limits. |

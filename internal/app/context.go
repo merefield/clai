@@ -19,10 +19,14 @@ type requestContext struct {
 	active   []skills.Active
 	index    string
 	internal *tool.Registry
+	project  *projectAccess
 	redact   []int
 }
 
 func (r *requestContext) Close() {
+	if r.project != nil {
+		r.project.reader.Close()
+	}
 	for _, active := range r.active {
 		active.Close()
 	}
@@ -136,19 +140,21 @@ func parseRequestOptions(args []string) ([]string, []string, string, error) {
 		switch args[0] {
 		case "--skill":
 			if len(args) < 2 || strings.HasPrefix(args[1], "--") || len(selected) >= 8 {
-				return nil, nil, "", fmt.Errorf("usage: clai [--skill NAME] [--question|--execute] <request>; at most eight skills")
+				return nil, nil, "", fmt.Errorf("usage: clai [--skill NAME] [--question|--project|--execute] <request>; at most eight skills")
 			}
 			selected = append(selected, args[1])
 			args = args[2:]
-		case "--question":
+		case "--question", "--project":
 			if kind == "execute" {
-				return nil, nil, "", fmt.Errorf("use either --question or --execute")
+				return nil, nil, "", fmt.Errorf("--execute cannot be combined with --question or --project")
 			}
-			kind = "question"
+			if kind != "project" {
+				kind = strings.TrimPrefix(args[0], "--")
+			}
 			args = args[1:]
 		case "--execute":
-			if kind == "question" {
-				return nil, nil, "", fmt.Errorf("use either --question or --execute")
+			if kind == "question" || kind == "project" {
+				return nil, nil, "", fmt.Errorf("--execute cannot be combined with --question or --project")
 			}
 			kind = "execute"
 			args = args[1:]

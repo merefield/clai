@@ -80,7 +80,7 @@ func TestLocalContextSettingsAreOptionalAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.AgentsEnabled || !cfg.SkillsEnabled || cfg.UseTools {
+	if !cfg.AgentsEnabled || !cfg.SkillsEnabled || !cfg.ProjectFilesEnabled || cfg.UseTools {
 		t.Fatal("old configuration needs a migration or enables external tools")
 	}
 	for _, key := range []string{"agents_max_bytes", "agents_file_max_bytes", "skills_max_index_chars", "skills_max_active", "skills_file_max_bytes", "skills_reference_max_bytes"} {
@@ -90,13 +90,14 @@ func TestLocalContextSettingsAreOptionalAndBounded(t *testing.T) {
 		t.Fatal("hard context limits were not applied")
 	}
 	cfg.Set("agents_enabled", "false")
+	cfg.Set("project_files_enabled", "false")
 	cfg.Set("skills_enabled", "false")
 	cfg.Set("skills_max_active", "0")
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := Load(path)
-	if err != nil || reloaded.AgentsEnabled || reloaded.SkillsEnabled || reloaded.SkillsMaxActive != 0 {
+	if err != nil || reloaded.AgentsEnabled || reloaded.ProjectFilesEnabled || reloaded.SkillsEnabled || reloaded.SkillsMaxActive != 0 {
 		t.Fatalf("local context settings did not persist: %+v, %v", reloaded, err)
 	}
 }
