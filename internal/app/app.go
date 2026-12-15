@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/merefield/clai/internal/config"
@@ -193,7 +194,7 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 				a.UI.Error("usage: /agent <task>")
 				continue
 			}
-			if first := strings.Fields(query)[0]; first == "--check" || strings.HasPrefix(first, "--check=") {
+			if slices.ContainsFunc(strings.Fields(query), isCheckOption) {
 				a.UI.Error("Supply --check from your shell with clai --agent --check '<command>' <task>.")
 				continue
 			}

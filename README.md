@@ -281,7 +281,7 @@ clai --agent --check 'go test ./...' 'Fix the failing parser test'
 clai agent --check 'test -x ./bin/app' 'Build the application'
 ```
 
-Supply one Bash command as a quoted argument before the task. Run either form from a terminal. The flag is available on these two command lines only. Automatic agent offers and the interactive `/agent` prompt do not set a check.
+Supply one Bash command as a quoted argument **before the task**. Run either form from a terminal. Automatic agent offers and the interactive `/agent` prompt do not set a check. To mention the flag literally in an agent task, quote the whole task (`clai --agent 'Explain git diff --check'`) or use `clai --agent -- Explain git diff --check`.
 
 Run the check in the foreground. Bash can return zero after starting a background job even if that job later fails. CLAI rejects comment-only checks and obvious trailing background jobs such as `go test ./... &`. If you need a background job, finish with `wait "$!"` to return its exit status. For a script, make sure the script itself returns the status you want to test.
 

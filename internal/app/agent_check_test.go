@@ -35,14 +35,19 @@ func TestCheckOptionIsExplicitAndKeepsOneArgument(t *testing.T) {
 		{"agent", "--check"}, {"agent", "--check", "true"}, {"agent", "--check", "--", "task"},
 		{"agent", "--check=", "task"}, {"agent", "--check", "  ", "task"},
 		{"agent", "--check", "true", "--check=false", "task"},
+		{"--agent", "task", "--check", exactCheck}, {"agent", "task", "--check=" + exactCheck},
+		{"agent", "--check", "true", "task", "--check", exactCheck},
 	} {
-		if _, _, err := parseRequestOptions(args); err == nil {
-			t.Errorf("accepted %q", args)
+		if _, _, err := parseRequestOptions(args); err == nil || strings.Contains(err.Error(), exactCheck) {
+			t.Errorf("accepted or exposed an invalid check in %q: %v", args, err)
 		}
 	}
-	for _, args := range [][]string{{"--", "--check", "literal"}, {"--agent", "explain", "--check", "literal"}} {
+	for _, args := range [][]string{
+		{"--", "--check", "literal"}, {"--agent", "--", "explain", "--check", "literal"},
+		{"--agent", "explain --check literal"}, {"explain", "--check", "literal"},
+	} {
 		task, opts, err := parseRequestOptions(args)
-		if err != nil || opts.check != nil || !slices.Contains(task, "--check") {
+		if err != nil || opts.check != nil || !strings.Contains(strings.Join(task, " "), "--check") {
 			t.Errorf("consumed task text: %q", args)
 		}
 	}

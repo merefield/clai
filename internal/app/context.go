@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/merefield/clai/internal/guidance"
@@ -139,6 +140,10 @@ type requestOptions struct {
 	check  *agentCheck
 }
 
+func isCheckOption(arg string) bool {
+	return arg == "--check" || strings.HasPrefix(arg, "--check=")
+}
+
 func parseRequestOptions(args []string) ([]string, requestOptions, error) {
 	var opts requestOptions
 	if len(args) > 0 && args[0] == "agent" {
@@ -154,7 +159,7 @@ options:
 			}
 			opts.skills = append(opts.skills, args[1])
 			args = args[2:]
-		case arg == "--check" || strings.HasPrefix(arg, "--check="):
+		case isCheckOption(arg):
 			if opts.check != nil {
 				return nil, opts, fmt.Errorf("only one --check command is allowed per agent task")
 			}
@@ -183,6 +188,10 @@ options:
 			args = args[1:]
 			break options
 		default:
+			// A misplaced check must not become model input or saved task text.
+			if opts.kind == "agent" && slices.ContainsFunc(args, isCheckOption) {
+				return nil, opts, fmt.Errorf("put --check before the agent task, or use -- before the task for literal text")
+			}
 			break options
 		}
 	}

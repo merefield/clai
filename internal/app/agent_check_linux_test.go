@@ -75,6 +75,24 @@ func TestAgentCheckStopsBeforeVerification(t *testing.T) {
 	}
 }
 
+func TestInteractiveCheckCannotLeakIntoTheTask(t *testing.T) {
+	a, out, _ := contextFixture(t)
+	a.Config.Set("agent_appetite", "1")
+	master := useTestTerminal(t, a, out)
+	if _, err := master.WriteString("/agent --check 'echo private' fix\n/agent fix --check=private\nexit\n"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := a.Run(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Client.(*fakeClient).requests) != 0 || len(a.History.Messages) != 0 ||
+		strings.Count(out.String(), "Supply --check from your shell") != 2 {
+		t.Fatalf("accepted a check inside an interactive request: %s", out)
+	}
+}
+
 func TestAgentCheckInvalidSyntaxStopsBeforeTask(t *testing.T) {
 	a, out, _ := contextFixture(t)
 	useTestTerminal(t, a, out)
