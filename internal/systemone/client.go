@@ -87,10 +87,11 @@ type answer struct {
 }
 
 func Configured(key, api, model string) bool {
-	return strings.TrimSpace(key) != "" && validEndpoint(api) && strings.TrimSpace(model) != ""
+	return strings.TrimSpace(key) != "" && ValidEndpoint(api) && strings.TrimSpace(model) != ""
 }
 
-func validEndpoint(api string) bool {
+// ValidEndpoint checks the decision service URL before collecting a credential.
+func ValidEndpoint(api string) bool {
 	endpoint, err := url.Parse(api)
 	return err == nil && endpoint.Scheme == "https" && endpoint.Hostname() != "" && endpoint.User == nil && endpoint.Fragment == ""
 }
@@ -100,7 +101,7 @@ func ValidConfidence(value float64) bool {
 }
 
 func New(key, api, model string, client *http.Client) (*HTTPClient, error) {
-	if !validEndpoint(api) {
+	if !ValidEndpoint(api) {
 		return nil, fmt.Errorf("system_one_api must be a valid HTTPS endpoint without user info or fragment")
 	}
 	if client == nil {
@@ -109,7 +110,7 @@ func New(key, api, model string, client *http.Client) (*HTTPClient, error) {
 	secureClient := *client
 	origin, _ := url.Parse(api)
 	secureClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if !validEndpoint(req.URL.String()) {
+		if !ValidEndpoint(req.URL.String()) {
 			return fmt.Errorf("system one redirect requires HTTPS")
 		}
 		if !strings.EqualFold(req.URL.Hostname(), origin.Hostname()) || httpsPort(req.URL) != httpsPort(origin) {
@@ -212,7 +213,7 @@ func systemOneAnswer(body []byte, name string) (answer, error) {
 }
 
 func (c *HTTPClient) post(ctx context.Context, service string, payload any) ([]byte, error) {
-	if !validEndpoint(c.API) || (c.openAI && c.API != OpenAIEndpoint) {
+	if !ValidEndpoint(c.API) || (c.openAI && c.API != OpenAIEndpoint) {
 		return nil, fmt.Errorf("invalid %s endpoint", service)
 	}
 	// A lossy conversion could send a different command from the one Bash runs.

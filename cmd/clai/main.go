@@ -101,7 +101,7 @@ func help(console *ui.Console) error {
 		ui.Group{Title: "Local commands", Rows: [][2]string{
 			{"clai config show", "Inspect approvals, access and result sharing."},
 			{"clai config --help", "Explain approvals and the agent action limit."},
-			{"clai setup", "Configure a provider and command approvals."},
+			{"clai setup", "Choose a main model, command approvals and an optional decision provider."},
 			{"clai context show", "Inspect local guidance."},
 			{"clai skills --help", "Find and use local skills."},
 			{"clai --version, -v", "Show the installed version."},

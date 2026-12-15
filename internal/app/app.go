@@ -300,21 +300,32 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 }
 
 func (a *Application) setup(ctx context.Context) error {
-	key, endpoint, selectedModel, risk, err := a.UI.Setup(a.Config.Key, a.Config.API, a.Config.Model, a.Config.RiskAppetite)
+	key, endpoint, selectedModel, risk, err := a.UI.Setup(ctx, a.Config.Key, a.Config.API, a.Config.Model, a.Config.RiskAppetite)
 	if err != nil {
 		return err
 	}
-	a.Config.Set("key", key)
-	a.Config.Set("api", endpoint)
-	a.Config.Set("model", selectedModel)
-	a.Config.Set("risk_appetite", fmt.Sprintf("%d", risk))
-	decisions, err := newDecisionClient(a.Config, nil)
+	next := a.Config.Clone()
+	next.Set("key", key)
+	next.Set("api", endpoint)
+	next.Set("model", selectedModel)
+	next.Set("risk_appetite", fmt.Sprintf("%d", risk))
+	// Preserve the input order for scripted setups, including the alias prompt.
+	if a.UI.Interactive() {
+		if err := setupDecisionProvider(ctx, a.UI, next); err != nil {
+			return err
+		}
+	}
+	decisions, err := newDecisionClient(next, nil)
 	if err != nil {
 		return err
 	}
-	if err := a.Config.Save(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := next.Save(); err != nil {
+		return err
+	}
+	*a.Config = *next
 	a.Client = provider.New(a.Config, nil)
 	a.SystemOne = decisions
 	a.UI.OK("CLAI configuration updated.")

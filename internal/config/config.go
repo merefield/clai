@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -259,6 +261,17 @@ func (c *Config) refresh() {
 	c.SkillsFileMaxBytes = min(1<<20, intValue(c.values["skills_file_max_bytes"], 24576, 1))
 	c.SkillsReferenceMaxBytes = min(16384, intValue(c.values["skills_reference_max_bytes"], 16384, 1))
 	c.SkillsQuiet = boolValue(c.values["skills_quiet"], false)
+}
+
+// Clone lets setup validate pending edits before replacing the active settings.
+func (c *Config) Clone() *Config {
+	next := *c
+	next.values = maps.Clone(c.values)
+	next.order = slices.Clone(c.order)
+	if c.Temperature != nil {
+		next.Temperature = new(*c.Temperature)
+	}
+	return &next
 }
 
 func (c *Config) Set(key, value string) {

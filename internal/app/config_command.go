@@ -18,7 +18,7 @@ func ConfigCommand(console *ui.Console, cfg *config.Config, args []string) error
 		return console.Guide("CLAI configuration", "Inspect settings locally. No API key or network connection required.",
 			ui.Group{Title: "Commands", Rows: [][2]string{
 				{"clai config show", "Find the config file and see active settings."},
-				{"clai setup", "Change your key, provider, model or command approvals."},
+				{"clai setup", "Change your key, model, command approvals or decision provider."},
 				{"clai context show", "Inspect local guidance and skills."},
 			}},
 			ui.Group{Title: "Intent and risk review", Rows: [][2]string{
