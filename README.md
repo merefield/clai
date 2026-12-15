@@ -221,7 +221,18 @@ Paths start at the nearest Git root, or the current directory outside a Git chec
 
 ### Run a multi-step task
 
-Use **`clai --agent`** when the next step depends on what CLAI finds. For example, start in the project directory and ask CLAI to check the documented setup.
+In a terminal, just describe the outcome. When a task needs several commands and later steps depend on earlier results, CLAI can offer **agent mode** automatically.
+
+```bash
+clai read the readme and summarise how to run this application
+clai find the documented build command, run it and verify the binary
+```
+
+The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. If CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. An offer cannot execute a command supplied with it.
+
+The decision happens on the first turn, before any tool runs. System One can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
+
+Use **`clai --agent`** to select the mode directly, including when the model missed a multi-step task.
 
 ```bash
 clai --agent "Read the README, run the documented tests and explain any failures"
@@ -236,7 +247,7 @@ clai agent check the build and verify the expected binary exists
 | Get one command proposal | `clai --execute "Run the unit tests"` |
 | Let CLAI inspect the project, act and check the result | `clai --agent "Find the documented build command, build the app and verify the binary"` |
 
-Agent mode requires a terminal. CLAI shows the provider and your automatic execution policy and asks to share results for this task. Press Enter to cancel before the first model request. If the model requests project files, CLAI separately asks for access to the displayed root. A task might proceed like this with `risk_appetite=1`.
+Agent mode requires a terminal. CLAI shows the provider and your automatic execution policy and asks to share results for this task. Explicit agent requests ask before contacting the model. Automatic offers follow the initial routing decision. If the model requests project files, CLAI separately asks for access to the displayed root. A task might proceed like this with `risk_appetite=1`.
 
 ```text
 allow agent mode and result sharing for this task? [y/N]: y
@@ -721,6 +732,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `system_one_model` | `jev-latest` | System One model used for typed judgments. |
 | `use_tools` | `false` | Enable external MCP discovery and invocation. Internal project and skill readers operate independently. |
 | `project_files_enabled` | `true` | Allow CLAI to request permission to read project files and accept `--project` for one question. |
+| `agent_auto_offer` | `true` | Offer agent mode for multi-step actions in ordinary terminal requests. Accepting the one-task sharing prompt is always required. |
 | `share_command_results` | `false` | Send bounded results from ordinary commands for interpretation and retain them for later context. Agent mode asks separately for each task. |
 | `result_lines` | `20` | Maximum recent stdout and stderr lines stored for each shared result. |
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |

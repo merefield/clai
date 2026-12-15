@@ -14,10 +14,13 @@ type Variable struct {
 }
 
 type Reply struct {
-	Command   string     `json:"cmd"`
-	Info      string     `json:"info"`
-	Risk      string     `json:"risk"`
-	Variables []Variable `json:"variables"`
+	// NeedsAgent is only requested on the first round of an ordinary terminal
+	// request. It can trigger a consent prompt, never execution.
+	NeedsAgent bool       `json:"needs_agent,omitempty"`
+	Command    string     `json:"cmd"`
+	Info       string     `json:"info"`
+	Risk       string     `json:"risk"`
+	Variables  []Variable `json:"variables"`
 }
 
 type FunctionCall struct {

@@ -346,7 +346,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		return a.clearHistory()
 	}
 	if kind == "agent" {
-		if ok, err := a.confirmAgent(ctx); !ok {
+		if ok, err := a.confirmAgent(ctx, requestedKind == ""); !ok {
 			return err
 		}
 	}
@@ -377,8 +377,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 	}
 	a.History.AppendText("user", query)
 	if kind == "agent" {
-		snapshot.agent = newAgentTask()
-		return a.runAgent(ctx, query, snapshot.agent)
+		return a.startAgent(ctx, query)
 	}
 	previousResponseID := ""
 	for round := 0; round < 9; round++ {
@@ -389,9 +388,26 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		if allowTools {
 			definitions = a.toolDefinitions()
 		}
-		response, err := a.nextResponse(ctx, kind, definitions, previousResponseID)
+		// Decide once, before any provider-requested tool can influence the
+		// mode. Explicit modes and System One decisions are already routed.
+		offer := kind == "auto" && round == 0 && a.canOfferAgent()
+		response, err := a.nextResponse(ctx, kind, provider.Request{
+			Tools: definitions, PreviousResponseID: previousResponseID, AllowAgentOffer: offer,
+		})
 		if err != nil {
 			return err
+		}
+		reply := parseReplyOrText(response.Text)
+		if reply.NeedsAgent {
+			if !offer || len(response.ToolCalls) > 0 || !completedResponse(response.FinishReason) {
+				return errors.New("cannot switch to agent mode during this request")
+			}
+			if ok, err := a.confirmAgent(ctx, true); !ok {
+				return err
+			}
+			// Discard the routing reply, including any proposed command. A
+			// fresh agent turn starts from the user's original request.
+			return a.startAgent(ctx, query)
 		}
 		if len(response.ToolCalls) > 0 || response.FinishReason == "tool_calls" {
 			if !allowTools {
@@ -412,7 +428,6 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		if snapshot.projectOnly() && !snapshot.project.observed {
 			a.UI.Info("No project file results were obtained for this answer.")
 		}
-		reply := parseReplyOrText(response.Text)
 		if (kind == "execute" || kind == "how_to") && reply.Command == "" {
 			reply, err = a.retryMissingCommand(ctx, kind)
 			if err != nil {
@@ -454,13 +469,17 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 	return fmt.Errorf("tool-call limit exceeded")
 }
 
-func (a *Application) nextResponse(ctx context.Context, kind string, tools []model.ToolDefinition, previousID string) (provider.Response, error) {
+func (a *Application) nextResponse(ctx context.Context, kind string, request provider.Request) (provider.Response, error) {
 	if err := ctx.Err(); err != nil {
 		return provider.Response{}, err
 	}
+	request.Messages = a.messages(kind)
+	if request.AllowAgentOffer {
+		request.Messages[0] = model.TextMessage("system", request.Messages[0].ContentText()+" "+agentOfferGuidance)
+	}
 	stop := a.UI.Spinner(ctx, "Thinking...")
 	defer stop()
-	return a.Client.Complete(ctx, provider.Request{Messages: a.messages(kind), Tools: tools, PreviousResponseID: previousID})
+	return a.Client.Complete(ctx, request)
 }
 
 func (a *Application) routeIntent(ctx context.Context, query, requestedKind string) (string, error) {
@@ -468,14 +487,21 @@ func (a *Application) routeIntent(ctx context.Context, query, requestedKind stri
 		return requestedKind, nil
 	}
 	if a.SystemOne != nil {
+		offer := a.canOfferAgent()
 		decision, err := a.SystemOne.RouteIntent(ctx, systemone.IntentRequest{
-			UserRequest: query,
-			HasHistory:  len(a.History.Messages) > 0,
+			UserRequest:     query,
+			HasHistory:      len(a.History.Messages) > 0,
+			AllowAgentOffer: offer,
 		})
 		if err != nil {
 			return "", fmt.Errorf("route intent with system one: %w", err)
 		}
 		switch decision.Intent {
+		case systemone.IntentAgent:
+			if !offer {
+				return "", errors.New("automatic agent offers are unavailable for this request")
+			}
+			return "agent", nil
 		case systemone.IntentQuestion:
 			return "question", nil
 		case systemone.IntentHowTo:
@@ -698,6 +724,9 @@ func (a *Application) prepareReply(ctx context.Context, kind, query string, repl
 				return false, err
 			}
 		}
+	}
+	if reply.NeedsAgent {
+		return false, errors.New("cannot switch to agent mode during a command retry")
 	}
 	return a.auditRisk(ctx, query, reply)
 }

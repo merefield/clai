@@ -29,6 +29,7 @@ type Request struct {
 	Messages           []model.Message
 	Tools              []model.ToolDefinition
 	PreviousResponseID string
+	AllowAgentOffer    bool
 }
 
 type Response struct {
@@ -157,7 +158,7 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		payload["max_completion_tokens"] = c.config.Tokens
 		if c.config.JSONMode {
 			if c.kind == OpenAI {
-				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "clai_response", "strict": true, "schema": responseSchema()}}
+				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "clai_response", "strict": true, "schema": input.responseSchema()}}
 			} else {
 				payload["response_format"] = map[string]any{"type": "json_object"}
 			}
@@ -223,7 +224,7 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 		payload["instructions"] = instructions
 	}
 	if c.config.JSONMode {
-		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": responseSchema()}}
+		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": input.responseSchema()}}
 	}
 	if c.config.Reasoning != "" && reasoningModel {
 		payload["reasoning"] = map[string]any{"effort": c.config.Reasoning}
@@ -314,7 +315,7 @@ func (c *HTTPClient) anthropicPayload(input Request) map[string]any {
 		payload["system"] = system
 	}
 	if c.config.JSONMode {
-		payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "schema": responseSchema()}}
+		payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "schema": input.responseSchema()}}
 	}
 	return payload
 }
@@ -328,7 +329,7 @@ func (c *HTTPClient) geminiPayload(input Request) map[string]any {
 	generation := map[string]any{"maxOutputTokens": c.config.Tokens, "temperature": c.config.Temperature}
 	if c.config.JSONMode {
 		generation["responseMimeType"] = "application/json"
-		generation["responseJsonSchema"] = responseSchema()
+		generation["responseJsonSchema"] = input.responseSchema()
 	}
 	payload := map[string]any{"contents": contents, "generationConfig": generation}
 	if system != "" {
@@ -531,15 +532,17 @@ func isReasoningModel(name string) bool {
 	return strings.HasPrefix(name, "o") || strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "codex")
 }
 
-func responseSchema() map[string]any {
-	return map[string]any{
-		"type": "object", "additionalProperties": false,
-		"properties": map[string]any{
-			"cmd":       map[string]any{"type": "string", "description": "Shell command to run. Use an empty string if no command should be suggested."},
-			"info":      map[string]any{"type": "string", "description": "Short explanation of the answer or command."},
-			"risk":      map[string]any{"type": "string", "enum": []string{model.RiskNone, model.RiskReversible, model.RiskDanger}},
-			"variables": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"name": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"name", "prompt"}}},
-		},
-		"required": []string{"cmd", "info", "risk", "variables"},
+func (input Request) responseSchema() map[string]any {
+	properties := map[string]any{
+		"cmd":       map[string]any{"type": "string", "description": "Shell command to run. Use an empty string if no command should be suggested."},
+		"info":      map[string]any{"type": "string", "description": "Short explanation of the answer or command."},
+		"risk":      map[string]any{"type": "string", "enum": []string{model.RiskNone, model.RiskReversible, model.RiskDanger}},
+		"variables": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"name": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"name", "prompt"}}},
 	}
+	required := []string{"cmd", "info", "risk", "variables"}
+	if input.AllowAgentOffer {
+		properties["needs_agent"] = map[string]any{"type": "boolean", "description": "Offer one agent task only for actions requiring multiple dependent steps. Leave cmd empty when true."}
+		required = append(required, "needs_agent")
+	}
+	return map[string]any{"type": "object", "additionalProperties": false, "properties": properties, "required": required}
 }

@@ -38,8 +38,9 @@ func newRootCommand(ctx context.Context) *cobra.Command {
   clai --agent <task>           Take up to ten actions under your risk policy.
   clai copy                     Copy the latest recorded command.
 
-Agent mode asks to share results for one task in a terminal. You can also
-use clai agent <task> or type /agent <task> at the interactive prompt.
+CLAI can offer agent mode for a multi-step request in a terminal.
+It always asks to share results for one task. You can also use
+clai agent <task> or type /agent <task> at the interactive prompt.
 
 Use --skill NAME to select a local Agent Skill. Inspect context with
 clai context show or clai skills --help without an API key.`,

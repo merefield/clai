@@ -316,6 +316,42 @@ func TestAgentOptionBoundaries(t *testing.T) {
 	}
 }
 
+func TestNoAgentOfferOnRedirectedInputOrCommandRetry(t *testing.T) {
+	for _, mode := range []string{"redirected", "retry", "repair"} {
+		t.Run(mode, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			a.Config.Set("risk_appetite", "2")
+			a.UI = ui.New(strings.NewReader("yes\nyes\n"), out, out, true)
+			client := a.Client.(*fakeClient)
+			r := a.Runner.(*fakeRunner)
+			args := []string{agentGoal}
+			switch mode {
+			case "retry":
+				args = []string{"--execute", agentGoal}
+				client.responses = []provider.Response{summary()}
+			case "repair":
+				client.responses = []provider.Response{step("if true", model.RiskNone)}
+				r.check = func(command string) (string, error) {
+					if command == "if true" {
+						return "unexpected EOF", nil
+					}
+					return "", nil
+				}
+			}
+			client.responses = append(client.responses, provider.Response{Text: `{"needs_agent":true,"cmd":"unexpected","info":"use agent mode","risk":"none","variables":[]}`})
+			err := a.Run(t.Context(), args)
+			if err == nil || !strings.Contains(err.Error(), "cannot switch") || len(r.calls) > 0 || strings.Contains(out.String(), "allow agent mode") {
+				t.Fatalf("continued on %s: %v / %s", mode, err, out)
+			}
+			for _, request := range client.requests {
+				if request.AllowAgentOffer {
+					t.Fatal("unexpected agent routing")
+				}
+			}
+		})
+	}
+}
+
 func TestAgentRejectsMalformedResponsesAndExternalTools(t *testing.T) {
 	for i, response := range []provider.Response{
 		{Text: `Here is JSON: {"cmd":"touch x","info":"execute","risk":"none","variables":[]}`},

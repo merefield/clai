@@ -16,6 +16,7 @@ import (
 
 const (
 	IntentExecute      = "execute"
+	IntentAgent        = "agent"
 	IntentQuestion     = "question"
 	IntentHowTo        = "how_to"
 	IntentClearHistory = "clear_history"
@@ -34,8 +35,9 @@ type HTTPClient struct {
 }
 
 type IntentRequest struct {
-	UserRequest string `json:"user_request"`
-	HasHistory  bool   `json:"has_history"`
+	UserRequest     string `json:"user_request"`
+	HasHistory      bool   `json:"has_history"`
+	AllowAgentOffer bool   `json:"-"`
 }
 
 type IntentDecision struct {
@@ -123,6 +125,16 @@ func httpsPort(endpoint *url.URL) string {
 }
 
 func (c *HTTPClient) RouteIntent(ctx context.Context, input IntentRequest) (IntentDecision, error) {
+	criteria := map[string]string{
+		IntentExecute:      "The user wants CLAI to perform a terminal task, diagnose or fix a local failure, or look up live system or external state. Examples: resolve this LoadError, install a missing dependency, check available disk space, show git status.",
+		IntentHowTo:        "The user wants generic shell instructions or a command example to run themselves, independent of project files. Examples: how to uninstall this, how do I normally install a dependency, what command would list hidden files. With history, examples of implied variations include 'what about last session?', 'what about including hidden files?' and 'what if I want to use a different branch?'.",
+		IntentQuestion:     "The user wants general knowledge, an explanation, or an answer based on reading project files without performing a shell action. This includes questions about how to run this particular application from its documentation. Examples: read the README and summarise how to run this application, find where the project defines the port, what does LoadError mean, explain git status, how do I autocomplete a filename using the keyboard, what is the -t for?",
+		IntentClearHistory: "The user wants to clear, reset, forget, or flush CLAI conversation history.",
+	}
+	if input.AllowAgentOffer {
+		criteria[IntentExecute] = "One command or pipeline can perform the task or collect the live data needed for an answer. Examples include checking disk space, listing tmux sessions, installing a named dependency or showing git status."
+		criteria[IntentAgent] = "The user asks CLAI to take action in several dependent steps. It must inspect results before choosing what to run next, for example diagnose a failing build, fix it and rerun the tests, or find a documented build command, run it and verify the binary. Reading several files to answer a question stays a question."
+	}
 	payload := request{
 		State: input,
 		Model: c.Model,
@@ -130,12 +142,7 @@ func (c *HTTPClient) RouteIntent(ctx context.Context, input IntentRequest) (Inte
 			"intent": {
 				"type":         "choice",
 				"instructions": "Which CLAI workflow should handle the request in `user_request`? Decide from the outcome the user asks for. A request to fix a concrete failure needs action or diagnosis even if the user has not specified the command. When `has_history` is true, the response model can resolve references to earlier turns. A short follow-up asking for a variation on a previous command's target or options can request an example even if it omits the command verb and tool name. Such a follow-up alone does not authorize execution.",
-				"criteria": map[string]string{
-					IntentExecute:      "The user wants CLAI to perform a terminal task, diagnose or fix a local failure, or look up live system or external state. Examples: resolve this LoadError, install a missing dependency, check available disk space, show git status.",
-					IntentHowTo:        "The user wants generic shell instructions or a command example to run themselves, independent of project files. Examples: how to uninstall this, how do I normally install a dependency, what command would list hidden files. With history, examples of implied variations include 'what about last session?', 'what about including hidden files?' and 'what if I want to use a different branch?'.",
-					IntentQuestion:     "The user wants general knowledge, an explanation, or an answer based on reading project files without performing a shell action. This includes questions about how to run this particular application from its documentation. Examples: read the README and summarise how to run this application, find where the project defines the port, what does LoadError mean, explain git status, how do I autocomplete a filename using the keyboard, what is the -t for?",
-					IntentClearHistory: "The user wants to clear, reset, forget, or flush CLAI conversation history.",
-				},
+				"criteria":     criteria,
 			},
 		},
 	}

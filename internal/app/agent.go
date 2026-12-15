@@ -33,9 +33,16 @@ func newAgentTask() *agentTask {
 	return &agentTask{reads: make(map[string]bool), results: make(map[[sha256.Size]byte]bool)}
 }
 
-func (a *Application) confirmAgent(ctx context.Context) (bool, error) {
+func (a *Application) canOfferAgent() bool {
+	return a.Config.AgentAutoOffer && a.UI.Interactive()
+}
+
+func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, error) {
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
+	}
+	if automatic {
+		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
 	policy := "confirm every command"
 	switch a.Config.RiskAppetite {
@@ -52,11 +59,16 @@ func (a *Application) confirmAgent(ctx context.Context) (bool, error) {
 	return a.confirmAccess(ctx, "allow agent mode and result sharing for this task? [y/N]: ")
 }
 
+func (a *Application) startAgent(ctx context.Context, query string) error {
+	a.requestContext.agent = newAgentTask()
+	return a.runAgent(ctx, query, a.requestContext.agent)
+}
+
 func (a *Application) runAgent(ctx context.Context, query string, task *agentTask) error {
 	ctx = runner.WithAgentGuard(ctx)
 	previousID := ""
 	for task.actions < maxAgentActions {
-		response, err := a.nextResponse(ctx, "agent", a.toolDefinitions(), previousID)
+		response, err := a.nextResponse(ctx, "agent", provider.Request{Tools: a.toolDefinitions(), PreviousResponseID: previousID})
 		if err != nil {
 			return err
 		}
@@ -120,7 +132,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 	}
 
 	a.UI.Info(fmt.Sprintf("Agent stopped at the %d-action limit. Requesting a summary.", maxAgentActions))
-	response, err := a.nextResponse(ctx, "agent_summary", nil, previousID)
+	response, err := a.nextResponse(ctx, "agent_summary", provider.Request{PreviousResponseID: previousID})
 	if err != nil {
 		return err
 	}
@@ -138,16 +150,23 @@ func (a *Application) showAgentAction(number int) {
 	a.UI.Info(fmt.Sprintf("Agent action %d/%d", number, maxAgentActions))
 }
 
+func completedResponse(reason string) bool {
+	switch strings.ToLower(reason) {
+	case "", "stop", "completed", "end_turn":
+		return true
+	default:
+		return false
+	}
+}
+
 // Never extract an executable JSON fragment from surrounding prose. A cut-off
 // provider response is not evidence that the task completed.
 func agentReply(response provider.Response, allowTools bool) (model.Reply, error) {
-	switch strings.ToLower(response.FinishReason) {
-	case "", "stop", "completed", "end_turn":
-	case "tool_calls":
+	if response.FinishReason == "tool_calls" {
 		if len(response.ToolCalls) == 0 {
 			return model.Reply{}, errors.New("provider requested tools without supplying tool calls")
 		}
-	default:
+	} else if !completedResponse(response.FinishReason) {
 		return model.Reply{}, errors.New("agent stopped because the provider did not finish the response")
 	}
 	if len(response.ToolCalls) != 0 {
@@ -158,7 +177,7 @@ func agentReply(response provider.Response, allowTools bool) (model.Reply, error
 	}
 	var reply model.Reply
 	err := jsonv2.Unmarshal([]byte(response.Text), &reply, jsonv2.RejectUnknownMembers(true))
-	if err != nil || strings.TrimSpace(reply.Info) == "" {
+	if err != nil || reply.NeedsAgent || strings.TrimSpace(reply.Info) == "" {
 		return model.Reply{}, errors.New("agent stopped because the provider did not return a complete structured reply")
 	}
 	reply.Command = strings.TrimSpace(reply.Command)

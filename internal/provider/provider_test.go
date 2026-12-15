@@ -12,6 +12,31 @@ import (
 	"github.com/merefield/clai/internal/model"
 )
 
+func TestAgentOfferIsOnlyInTheFirstOrdinaryRequestSchema(t *testing.T) {
+	for _, offer := range []bool{true, false} {
+		request := Request{AllowAgentOffer: offer}
+		for _, api := range []string{
+			"https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses",
+			"https://api.anthropic.com/v1/messages", "https://generativelanguage.googleapis.com/v1beta",
+		} {
+			client := New(&config.Config{API: api, JSONMode: true}, nil)
+			payload, _, _, err := client.build(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(payload)
+			// A strict schema must list every property in required too.
+			want := 0
+			if offer {
+				want = 2
+			}
+			if err != nil || strings.Count(string(raw), `"needs_agent"`) != want {
+				t.Fatalf("%s offer=%v: %s (%v)", api, offer, raw, err)
+			}
+		}
+	}
+}
+
 func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
 	client := New(cfg, nil)
