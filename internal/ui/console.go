@@ -3,6 +3,7 @@ package ui
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -362,19 +363,21 @@ func (c *Console) readLine() (string, error) {
 	return strings.TrimSpace(line), err
 }
 
-func (c *Console) Secret(label string) (string, error) {
-	if c.formatWidth() > 0 {
-		fmt.Fprint(c.Out, c.promptLabel(label))
-	} else {
+func (c *Console) Secret(ctx context.Context, label string) (string, error) {
+	if !c.interactive {
 		fmt.Fprint(c.Out, safeTerminalText(label))
+		return c.readLine()
 	}
-	if f, ok := c.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		value, err := term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(c.Out)
-		return strings.TrimSpace(string(value)), err
+	// Hide input before showing the prompt. Restore it here even if an
+	// interrupt ends PromptContext while its reader is still blocked.
+	restore, err := disableEcho(c.In.(*os.File).Fd())
+	if err != nil {
+		return "", err
 	}
-	value, err := c.reader.ReadString('\n')
-	return strings.TrimSpace(value), err
+	value, err := c.PromptContext(ctx, label)
+	restoreErr := restore()
+	fmt.Fprintln(c.Out)
+	return value, errors.Join(err, restoreErr)
 }
 
 func (c *Console) Choice(label string) (string, error) {
@@ -446,7 +449,7 @@ func safeTerminalText(text string) string {
 	}, text)
 }
 
-func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk int) (key, api, selectedModel string, risk int, err error) {
+func (c *Console) Setup(ctx context.Context, currentKey, currentAPI, currentModel string, currentRisk int) (key, api, selectedModel string, risk int, err error) {
 	const keep = "Press Enter on API key to keep the current value."
 	if c.formatWidth() > 0 {
 		c.section(accent(answerColor).Bold().Styled("◆ CLAI setup"))
@@ -459,8 +462,8 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 			fmt.Fprintln(c.Out, keep)
 		}
 	}
-	key, err = c.Secret("API key: ")
-	if err != nil && err != io.EOF {
+	key, err = c.Secret(ctx, "API key: ")
+	if err != nil {
 		return
 	}
 	if key == "" {
@@ -473,17 +476,17 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 	// A saved endpoint can include credentials in userinfo, a query or a
 	// fragment. Pressing Enter must retain the full original value.
 	if strings.ContainsAny(currentAPI, "@?#") {
-		api, err = c.Prompt("API base URL [Enter to keep saved URL]: ")
+		api, err = c.PromptContext(ctx, "API base URL [Enter to keep saved URL]: ")
 		if api == "" {
 			api = currentAPI
 		}
 	} else {
-		api, err = c.promptDefault("API base URL", currentAPI)
+		api, err = c.promptDefault(ctx, "API base URL", currentAPI)
 	}
 	if err != nil {
 		return
 	}
-	selectedModel, err = c.promptDefault("Model", currentModel)
+	selectedModel, err = c.promptDefault(ctx, "Model", currentModel)
 	if err != nil {
 		return
 	}
@@ -492,7 +495,7 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 		c.Notice("Command approvals", "0  Ask before every command\n1  Auto-run green commands\n2  Auto-run green and amber commands")
 		riskLabel = "Risk appetite"
 	}
-	riskText, promptErr := c.promptDefault(riskLabel, strconv.Itoa(currentRisk))
+	riskText, promptErr := c.promptDefault(ctx, riskLabel, strconv.Itoa(currentRisk))
 	if promptErr != nil {
 		err = promptErr
 		return
@@ -505,13 +508,13 @@ func (c *Console) Setup(currentKey, currentAPI, currentModel string, currentRisk
 	return
 }
 
-func (c *Console) promptDefault(label, current string) (string, error) {
+func (c *Console) promptDefault(ctx context.Context, label, current string) (string, error) {
 	prompt := fmt.Sprintf("%s [%s]: ", label, current)
 	if width := c.formatWidth(); width > 0 && ansi.StringWidth(prompt)+2 > width {
 		c.Notice("Current "+label, current)
 		prompt = label + " [Enter to keep]: "
 	}
-	value, err := c.Prompt(prompt)
+	value, err := c.PromptContext(ctx, prompt)
 	if value == "" {
 		value = current
 	}

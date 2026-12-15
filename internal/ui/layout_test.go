@@ -17,7 +17,7 @@ func TestSetupKeepsMaskedCredentialsAndRiskChoice(t *testing.T) {
 		c := New(strings.NewReader("\n\n\n\n"), &out, &out, true)
 		c.width = width
 		const url = "https://user:private-password@example.test/v1?token=private-token"
-		key, api, model, risk, err := c.Setup("private-key", url, "local", 2)
+		key, api, model, risk, err := c.Setup(t.Context(), "private-key", url, "local", 2)
 		if err != nil || key != "private-key" || api != url || model != "local" || risk != 2 ||
 			strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "Risk appetite") {
 			t.Fatalf("setup disclosed or changed a setting at width %d: %v", width, err)

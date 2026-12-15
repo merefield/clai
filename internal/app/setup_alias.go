@@ -29,7 +29,7 @@ func (a *Application) configureCommandAlias(ctx context.Context, profile shellin
 		label = fmt.Sprintf("Command alias (current: %s; Enter to keep; - to remove): ", current)
 	}
 	for {
-		name, err := a.UI.Prompt(label)
+		name, err := a.UI.PromptContext(ctx, label)
 		if err != nil {
 			a.UI.Error("Command alias setup skipped: " + err.Error())
 			return
@@ -56,7 +56,7 @@ func (a *Application) configureCommandAlias(ctx context.Context, profile shellin
 			}
 			a.UI.Info(fmt.Sprintf("Add %s as another command for CLAI in %s.", name, profile.Path))
 		}
-		choice, err := a.UI.Choice("Save this shell profile change? [y/N]: ")
+		choice, err := a.UI.ChoiceContext(ctx, "Save this shell profile change? [y/N]: ")
 		if err != nil || choice != "y" {
 			return
 		}

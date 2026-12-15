@@ -142,12 +142,14 @@ clai setup
 
 `clai --setup` is an equivalent compatibility form. If no API key is configured, an ordinary invocation starts setup automatically.
 
-The wizard asks for:
+The wizard asks for the following settings.
 
 - API key or local-service token
 - API endpoint
 - model
 - risk appetite
+- optional [decision provider](#openai-decisions-or-typesafe-jev) for intent routing and risk review
+- optional [command alias](#calling-clai-by-another-name) on supported shells
 
 The defaults are:
 
@@ -161,7 +163,7 @@ use_tools=false
 
 For GPT-6 Luna tools on Chat Completions, leave `reasoning=` blank or set `reasoning=none`. CLAI defaults to `none` for that combination. To use Luna tools with higher reasoning effort, switch to the OpenAI Responses endpoint.
 
-Upgrades preserve existing settings. Use `clai setup` to change the model or endpoint. When switching models, check [temperature](#optional-temperature) and the [GPT-6.2 Sol and Astra settings](#gpt-62-sol-and-astra).
+Upgrades preserve existing settings. In an interactive terminal, press Enter at each prompt to keep its current value. Decision calls are off on a fresh install. When switching main models, check [temperature](#optional-temperature) and the [GPT-6.2 Sol and Astra settings](#gpt-62-sol-and-astra).
 
 Configuration is stored in `~/.config/clai.cfg`. See [Privacy and risk](#privacy-and-risk) before enabling automatic execution, sharing output or working with a sensitive project.
 
@@ -356,7 +358,7 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 
 | Command | Purpose |
 | --- | --- |
-| `clai setup` | Run the configuration wizard. |
+| `clai setup` | Choose your main model, command approvals and optional decision provider. |
 | `clai --setup` | Compatibility alias for `setup`. |
 | `clai config show` | [Inspect effective settings offline](#inspect-your-settings-offline). Use `/config show` in a session. |
 | `clai config --help` | Show local configuration help and explain the approval and agent settings. |
@@ -485,7 +487,7 @@ The alias forwards the same command-line arguments to CLAI. Both command names u
 | Start recognised tasks automatically but still approve every command | Keep `agent_auto_offer=true` and `risk_appetite=0`. Set `agent_appetite=1` to preauthorise result sharing for automatic and explicit agent tasks. |
 | Choose agent mode yourself every time | Set `agent_auto_offer=false`. Explicit `--agent`, `agent` and `/agent` requests still work. |
 
-Run `clai setup` to choose the provider and command risk level. For finer control, edit the matching lines in [`~/.config/clai.cfg`](#configuration-reference) and start a new CLAI process. For example, this profile limits automatic context and requires explicit review.
+Run `clai setup` to choose the main provider, command risk level and optional decision provider. For finer control, edit the matching lines in [`~/.config/clai.cfg`](#configuration-reference) and start a new CLAI process. For example, this profile limits automatic context and requires explicit review.
 
 ```ini
 risk_appetite=0
@@ -742,13 +744,33 @@ reasoning=true
 
 Your main provider still writes the answers and proposes commands. Choose one optional service to [route requests and review commands](#intent-routing-and-risk-auditing).
 
-If `api` already uses `https://api.openai.com`, enable **OpenAI Decisions** by adding or changing one line in your CLAI config.
+#### Switch an existing install to OpenAI Decisions
+
+1. Run `clai setup` in a terminal. Press Enter four times to keep your main key, endpoint, model and risk appetite.
+2. At **Decision provider**, type `1` and press Enter. CLAI uses a saved separate OpenAI key first, then your main key if it connects directly to `https://api.openai.com`. Otherwise, enter an OpenAI key at the hidden prompt. A blank key takes you back to the menu.
+3. Press Enter to keep or skip the optional command alias. Run `clai config show` to check the risk auditor, decision model and key source offline.
+
+For example, an existing Jev user with OpenAI as the main provider sees this choice.
+
+```text
+  0  Off · keep saved keys
+  1  OpenAI Decisions · gpt-6-luna · api.openai.com · main OpenAI key
+  2  TypeSafe Jev · jev-latest · api.typesafe.ai · saved Jev key
+
+› Decision provider [2]: 1
+```
+
+The number in brackets is the current choice. Press Enter to keep it. Choose `2` to switch back to Jev or `0` to turn off both services. CLAI keeps saved keys and custom Jev settings when you switch. Setup displays the destination and hides the keys. Enabling a service sends it requests and command details for review and can incur additional API charges.
+
+#### Configure the service in a file
+
+When setup reads piped input, it skips the decision menu to preserve the prompt order for scripts. To enable **OpenAI Decisions** with the official OpenAI HTTPS endpoint, set one line in your CLAI config.
 
 ```ini
 decision_provider=openai
 ```
 
-CLAI reuses your existing `key`. Keep your usual `api` and `model`. The [Decisions API](https://developers.openai.com/api/docs/guides/decisions) uses its own endpoint (`https://api.openai.com/v1/decisions`) and model (`gpt-6-luna`), even when the main model is different.
+CLAI reuses your existing `key` unless you have saved a separate `openai_decisions_key`, which takes precedence. Keep your usual `api` and `model`. The [Decisions API](https://developers.openai.com/api/docs/guides/decisions) uses its own endpoint (`https://api.openai.com/v1/decisions`) and model (`gpt-6-luna`), even when the main model is different.
 
 **With another provider**, including Ollama or an OpenAI-compatible gateway, supply a separate OpenAI key. This also lets you override the main OpenAI key for decision calls.
 
@@ -757,7 +779,7 @@ decision_provider=openai
 openai_decisions_key=sk-...
 ```
 
-CLAI only reuses the main key on the official OpenAI HTTPS origin. It never uses `system_one_key` for OpenAI Decisions. A missing required key blocks model requests. You can still inspect the settings with `clai config show` or use `clai setup` to change your main provider.
+CLAI only reuses the main key on the official OpenAI HTTPS origin. It never uses `system_one_key` for OpenAI Decisions. A missing required key blocks model requests. You can still inspect the settings with `clai config show` or use `clai setup` to supply the missing key or change providers.
 
 Existing System One configurations keep working without edits. To switch back to **TypeSafe Jev**, use the following settings.
 
@@ -965,7 +987,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `skills_reference_max_bytes` | `16384` | Per-reference text bytes, capped at 16 KiB. Tool results also retain the registry's 32 KiB serialized-result limit. |
 | `skills_quiet` | `false` | Suppress routine skill activation/reference notices. Warnings remain visible. |
 
-Re-run `clai setup` to change the credential, endpoint, model, or risk appetite. Edit the file directly for the remaining settings.
+Re-run `clai setup` to change the main credential, endpoint, model, risk appetite or decision provider. Edit the file directly to replace an existing decision key or change other settings.
 
 ### Path overrides
 
