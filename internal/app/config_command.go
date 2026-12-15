@@ -1,13 +1,11 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/merefield/clai/internal/config"
 	"github.com/merefield/clai/internal/provider"
-	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/systemone"
 	"github.com/merefield/clai/internal/ui"
 )
@@ -36,9 +34,6 @@ func ConfigCommand(console *ui.Console, cfg *config.Config, args []string) error
 	}
 	title := "CLAI configuration"
 	if cfg == nil {
-		if runner.InsideCLAI() {
-			return errors.New(runner.NestedAgentError)
-		}
 		path, err := config.DefaultPath()
 		if err != nil {
 			return err

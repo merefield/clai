@@ -44,16 +44,12 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 		SilenceUsage:       true,
 		Args:               cobra.ArbitraryArgs,
 		RunE: func(command *cobra.Command, args []string) error {
-			console := ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false)
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-				return help(console)
+				return help(ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false))
 			}
 			if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
 				fmt.Fprintf(command.OutOrStdout(), "clai version %s\n", app.CurrentVersion())
 				return nil
-			}
-			if len(args) > 0 && args[0] == "config" {
-				return app.ConfigCommand(console, nil, args[1:])
 			}
 			if len(args) >= 1 && args[0] == "shell-init" {
 				if len(args) != 2 {
@@ -68,6 +64,10 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 			}
 			if runner.InsideCLAI() {
 				return errors.New(runner.NestedAgentError)
+			}
+			if len(args) > 0 && args[0] == "config" {
+				console := ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false)
+				return app.ConfigCommand(console, nil, args[1:])
 			}
 			application, err := app.New(ctx, os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {

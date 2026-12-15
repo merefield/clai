@@ -3,9 +3,13 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/merefield/clai/internal/runner"
 )
 
 func localCommand(t *testing.T, args ...string) (string, error) {
@@ -17,6 +21,31 @@ func localCommand(t *testing.T, args ...string) (string, error) {
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
+}
+
+func TestNestedConfigCommandsStillStopTheAgent(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("native parent lookup is unavailable")
+	}
+	if os.Getenv("CLAI_TEST_CONFIG_CHILD") == "1" {
+		for _, arg := range []string{"--help", "show"} {
+			out, err := localCommand(t, "config", arg)
+			if err == nil || err.Error() != runner.NestedAgentError || out != "" {
+				t.Errorf("nested config %s was not blocked: %v", arg, err)
+			}
+		}
+		return
+	}
+	release, err := runner.RegisterExecution()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNestedConfigCommandsStillStopTheAgent$")
+	child.Env = []string{"CLAI_TEST_CONFIG_CHILD=1"}
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("nested command failed: %v\n%s", err, out)
+	}
 }
 
 func TestConfigHelpRequiresNoStartup(t *testing.T) {
