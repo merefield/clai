@@ -197,7 +197,7 @@ func (c *Config) refresh() {
 	if c.AgentAppetite != 1 {
 		c.AgentAppetite = 0
 	}
-	c.AgentMaxActions = intValue(c.values["agent_max_actions"], defaultAgentMaxActions, 1)
+	c.AgentMaxActions = intValue(strings.TrimSpace(c.values["agent_max_actions"]), defaultAgentMaxActions, 1)
 	if c.AgentMaxActions > 50 {
 		c.AgentMaxActions = defaultAgentMaxActions
 	}

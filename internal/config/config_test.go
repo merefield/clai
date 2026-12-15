@@ -103,9 +103,11 @@ func TestAgentMaxActions(t *testing.T) {
 			t.Errorf("invalid limit %q gave %d", value, cfg.AgentMaxActions)
 		}
 	}
-	cfg.Set("agent_max_actions", "1")
-	if cfg.AgentMaxActions != 1 {
-		t.Fatal("minimum action limit was ignored")
+	for _, value := range []string{"1", " 1", "1 ", "\t1\t"} {
+		cfg.Set("agent_max_actions", value)
+		if cfg.AgentMaxActions != 1 {
+			t.Errorf("minimum action limit %q was ignored", value)
+		}
 	}
 	cfg.Set("agent_max_actions", "50")
 	if err := cfg.Save(); err != nil {
