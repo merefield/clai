@@ -24,9 +24,10 @@ var errAgentRepairLimit = errors.New("the last proposed command failed its synta
 // Every native tool call and every Bash proposal costs one action. The final
 // summary has neither tools nor an execution path, even for a malformed reply.
 type agentTask struct {
-	actions int
-	reads   map[string]bool
-	results []agentResult
+	actions    int
+	reads      map[string]bool
+	results    []agentResult
+	unregister func()
 }
 
 type agentResult struct {
@@ -84,6 +85,12 @@ func (a *Application) startAgent(ctx context.Context, query string) error {
 }
 
 func (a *Application) runAgent(ctx context.Context, query string, task *agentTask) error {
+	defer func() {
+		if task.unregister != nil {
+			task.unregister()
+			task.unregister = nil
+		}
+	}()
 	previousID := ""
 	for task.actions < maxAgentActions {
 		response, err := a.nextResponse(ctx, "agent", provider.Request{Tools: a.toolDefinitions(), PreviousResponseID: previousID})

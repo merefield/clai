@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +94,41 @@ func TestAgentWorksThroughFailureAndVerifiesWithoutPersistingIntermediateSteps(t
 				t.Fatalf("persisted private agent history %s, %v", raw, err)
 			}
 		})
+	}
+}
+
+func TestUnavailableGuardBlocksExecutionOnly(t *testing.T) {
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+	default:
+		t.Skip("native process registration is unavailable")
+	}
+	// Occupy the process registration to simulate creation failure without
+	// changing permissions on a system directory or touching anyone's files.
+	release, err := runner.RegisterExecution()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	a, out, root := contextFixture(t)
+	contextFile(t, filepath.Join(root, "README.md"), "Run make serve.")
+	a.Client = &fakeClient{tools: true, responses: []provider.Response{
+		{ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
+		{Text: `{"cmd":"","info":"Start with make serve","risk":"none","variables":[]}`},
+	}}
+	if err := a.Run(t.Context(), []string{"--project", projectQuestion}); err != nil || !strings.Contains(out.String(), "Start with make serve") {
+		t.Fatalf("read-only request required a guard: %v / %s", err, out)
+	}
+	for _, decline := range []bool{true, false} {
+		a, c, r, _ := agentFixture(t, "n\n", step("printf example", model.RiskNone))
+		if decline {
+			a.Config.Set("risk_appetite", "0")
+		}
+		err := runTask(t, a)
+		if (decline && err != nil) || (!decline && (err == nil || !strings.Contains(err.Error(), "recursion protection"))) ||
+			len(r.calls) != 0 || len(c.requests) != 1 {
+			t.Fatalf("decline=%v: err=%v commands=%v", decline, err, r.calls)
+		}
 	}
 }
 

@@ -16,12 +16,8 @@ func TestNestedProcessWithCleanEnvironment(t *testing.T) {
 		t.Skip("native parent lookup is unavailable")
 	}
 	if os.Getenv("CLAI_TEST_NESTED") == "child" {
-		unregister, err := RegisterRequest()
-		if err == nil {
-			unregister()
-		}
-		if err == nil || err.Error() != NestedAgentError {
-			t.Fatalf("lost the live parent after clearing the environment: %v", err)
+		if !InsideCLAI() {
+			t.Fatal("lost the live parent after clearing the environment")
 		}
 		return
 	}
@@ -29,9 +25,7 @@ func TestNestedProcessWithCleanEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The test suite can itself be running under a CLI task.
-	pid := os.Getpid()
-	unregister, err := registerRequest(requestID(pid, processLookup()(pid).started))
+	unregister, err := RegisterExecution()
 	if err != nil {
 		t.Fatal(err)
 	}

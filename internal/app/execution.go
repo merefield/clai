@@ -109,6 +109,19 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Register only at the point of execution. Keep the guard between agent
+	// steps until the task ends, even while waiting on the next model reply.
+	if !agent || a.requestContext.agent.unregister == nil {
+		unregister, err := runner.RegisterExecution()
+		if err != nil {
+			return nil, err
+		}
+		if agent {
+			a.requestContext.agent.unregister = unregister
+		} else {
+			defer unregister()
+		}
+	}
 	a.UI.BlankLine()
 	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{Edited: edited, Agent: agent})
 	if result.ExitCode == 0 {

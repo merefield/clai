@@ -70,11 +70,9 @@ clai context show or clai skills --help without an API key.`,
 				fmt.Fprintln(command.OutOrStdout(), initialization)
 				return nil
 			}
-			unregister, err := runner.RegisterRequest()
-			if err != nil {
-				return err
+			if runner.InsideCLAI() {
+				return errors.New(runner.NestedAgentError)
 			}
-			defer unregister()
 			application, err := app.New(ctx, os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {
 				return err

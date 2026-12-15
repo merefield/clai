@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -20,18 +19,18 @@ func requestID(pid int, started uint64) string {
 	return "clai-request-" + strconv.Itoa(pid) + "-" + strconv.FormatUint(started, 16)
 }
 
-// RegisterRequest checks the live process tree before opening config or
-// history. A script may clear its environment or use a renamed executable.
-// No flags can leak into a detached session after the parent exits.
-func RegisterRequest() (func(), error) {
+// InsideCLAI checks for a live parent before opening config or history.
+// Read-only invocations never need to create a marker themselves.
+func InsideCLAI() bool {
+	return hasCLAIParent(os.Getpid(), processLookup(), activeRequest)
+}
+
+// RegisterExecution is called only when an approved command is about to run.
+func RegisterExecution() (func(), error) {
 	pid := os.Getpid()
-	lookup := processLookup()
-	if hasCLAIParent(pid, lookup, activeRequest) {
-		return nil, errors.New(NestedAgentError)
-	}
-	release, err := registerRequest(requestID(pid, lookup(pid).started))
+	release, err := registerRequest(requestID(pid, processLookup()(pid).started))
 	if err != nil {
-		return nil, fmt.Errorf("register active CLAI request: %w", err)
+		return nil, fmt.Errorf("cannot run command without CLAI recursion protection: %w", err)
 	}
 	return release, nil
 }
