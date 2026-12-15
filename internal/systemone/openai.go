@@ -1,6 +1,7 @@
 package systemone
 
 import (
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"maps"
@@ -52,6 +53,7 @@ func openAIRequest(name string, state any, q question) map[string]any {
 
 func openAIAnswer(body []byte, name string) (answer, error) {
 	var response struct {
+		Error   *json.RawMessage `json:"error"`
 		Answers []struct {
 			Type          string   `json:"type"`
 			Name          string   `json:"name"`
@@ -65,6 +67,9 @@ func openAIAnswer(body []byte, name string) (answer, error) {
 	}
 	if err := jsonv2.Unmarshal(body, &response); err != nil {
 		return answer{}, errors.New("invalid decision JSON")
+	}
+	if response.Error != nil {
+		return answer{}, errors.New("decision service reported an error")
 	}
 	if len(response.Answers) != 1 || response.Answers[0].Name != name {
 		return answer{}, errors.New("expected one answer matching the submitted question")

@@ -410,3 +410,54 @@ func TestStrictResponseJSON(t *testing.T) {
 		}
 	}
 }
+
+func auditClientForTest(t *testing.T, openAI bool, transport roundTripFunc) *HTTPClient {
+	t.Helper()
+	httpClient := &http.Client{Transport: transport}
+	var client *HTTPClient
+	var err error
+	if openAI {
+		client, err = NewOpenAI("fixture", httpClient)
+	} else {
+		client, err = New("fixture", "https://jev.example", "jev-latest", httpClient)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func TestAuditRejectsInvalidUTF8BeforeSending(t *testing.T) {
+	for _, openAI := range []bool{true, false} {
+		calls := 0
+		client := auditClientForTest(t, openAI, func(r *http.Request) (*http.Response, error) {
+			calls++
+			return jsonResponse("{}"), nil
+		})
+		if _, err := client.AuditRisk(t.Context(), RiskRequest{Command: "printf 'private-marker\xff'"}); err == nil || calls != 0 || strings.Contains(err.Error(), "private-marker") {
+			t.Errorf("expected local rejection of invalid UTF-8, OpenAI=%t, requests=%d", openAI, calls)
+		}
+	}
+}
+
+func TestAuditRejectsErrorsAndExtraAnswers(t *testing.T) {
+	const green = `{"type":"choice","choice":"none","confidence":1,"probabilities":{"none":1,"reversible_change":0,"danger_zone":0}}`
+	const other = `{"type":"choice","choice":"danger_zone","confidence":1,"probabilities":{"none":0,"reversible_change":0,"danger_zone":1}}`
+	for _, tc := range []struct {
+		label, body string
+		openAI      bool
+	}{
+		{"extra Jev result", `{"answers":{"risk":` + green + `,"Risk":` + other + "}}", false},
+		{"Jev reports error", `{"error":{"message":"failed"},"answers":{"risk":` + green + "}}", false},
+		{"OpenAI reports error", `{"error":{"message":"failed"},` + openAIRisk[1:], true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			client := auditClientForTest(t, tc.openAI, func(*http.Request) (*http.Response, error) {
+				return jsonResponse(tc.body), nil
+			})
+			if _, err := client.AuditRisk(t.Context(), RiskRequest{Command: "pwd"}); err == nil {
+				t.Fatal("accepted a contradictory response")
+			}
+		})
+	}
+}

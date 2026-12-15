@@ -178,6 +178,12 @@ func parse(path string, input io.Reader) (*Config, error) {
 		if !ok || key == "" {
 			continue
 		}
+		// A space before '=' must not silently change the decision provider
+		// or credential. Preserve the spelling of unrelated legacy settings.
+		switch name := strings.TrimSpace(key); name {
+		case "decision_provider", "openai_decisions_key":
+			key = name
+		}
 		if _, exists := values[key]; !exists {
 			order = append(order, key)
 		}

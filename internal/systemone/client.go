@@ -75,6 +75,7 @@ type request struct {
 
 type response struct {
 	Answers map[string]answer `json:"answers"`
+	Error   *json.RawMessage  `json:"error"`
 }
 
 type answer struct {
@@ -204,6 +205,9 @@ func systemOneAnswer(body []byte, name string) (answer, error) {
 	if err := jsonv2.Unmarshal(body, &decoded); err != nil {
 		return answer{}, err
 	}
+	if decoded.Error != nil || len(decoded.Answers) != 1 {
+		return answer{}, fmt.Errorf("expected one answer and no error")
+	}
 	return decoded.Answers[name], nil
 }
 
@@ -211,9 +215,10 @@ func (c *HTTPClient) post(ctx context.Context, service string, payload any) ([]b
 	if !validEndpoint(c.API) || (c.openAI && c.API != OpenAIEndpoint) {
 		return nil, fmt.Errorf("invalid %s endpoint", service)
 	}
-	body, err := json.Marshal(payload)
+	// A lossy conversion could send a different command from the one Bash runs.
+	body, err := jsonv2.Marshal(payload, jsonv2.Deterministic(true))
 	if err != nil {
-		return nil, fmt.Errorf("encode %s request: %w", service, err)
+		return nil, fmt.Errorf("cannot encode %s request as UTF-8 JSON", service)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.API, bytes.NewReader(body))
 	if err != nil {
