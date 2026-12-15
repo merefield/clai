@@ -76,6 +76,9 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	if cfg.SystemOneKey != "" || cfg.SystemOneAPI != "https://api.typesafe.ai/v1/systemone" || cfg.SystemOneModel != "jev-latest" {
 		t.Fatalf("unexpected system one defaults: %#v", cfg)
 	}
+	if cfg.DecisionProvider != "system_one" || cfg.OpenAIDecisionsKey != "" {
+		t.Fatal("OpenAI Decisions must be opt-in")
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)

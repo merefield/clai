@@ -28,7 +28,7 @@ type Application struct {
 	History        *history.Store
 	Tools          *tool.Registry
 	Client         provider.Client
-	SystemOne      systemone.Client
+	SystemOne      systemone.Client // Optional intent router and risk auditor.
 	Runner         runner.Runner
 	UI             *ui.Console
 	ToolManager    *mcptools.Manager
@@ -64,15 +64,16 @@ func New(_ context.Context, in io.Reader, out, errOut io.Writer) (*Application, 
 	}
 	console := ui.New(in, out, errOut, cfg.HighContrast)
 	console.Markdown = cfg.Markdown
-	var systemOne systemone.Client
-	if strings.TrimSpace(cfg.SystemOneKey) != "" && strings.TrimSpace(cfg.SystemOneModel) != "" {
-		systemOne, err = systemone.New(cfg.SystemOneKey, cfg.SystemOneAPI, cfg.SystemOneModel, nil)
+	var decisions systemone.Client
+	// First-run setup supplies the main key and endpoint before any request.
+	if cfg.Key != "" || cfg.DecisionProvider != "openai" {
+		decisions, err = newDecisionClient(cfg, nil)
 		if err != nil {
 			return nil, err
 		}
 	}
 	inputFile, _ := in.(*os.File)
-	return &Application{Config: cfg, History: historyStore, Tools: toolManager.Registry(), Client: provider.New(cfg, nil), SystemOne: systemOne, Runner: runner.Bash{Stdin: inputFile, Stdout: out, Stderr: errOut}, UI: console, ToolManager: toolManager}, nil
+	return &Application{Config: cfg, History: historyStore, Tools: toolManager.Registry(), Client: provider.New(cfg, nil), SystemOne: decisions, Runner: runner.Bash{Stdin: inputFile, Stdout: out, Stderr: errOut}, UI: console, ToolManager: toolManager}, nil
 }
 
 func (a *Application) Close() error {
@@ -315,18 +316,15 @@ func (a *Application) setup(ctx context.Context) error {
 	a.Config.Set("api", endpoint)
 	a.Config.Set("model", selectedModel)
 	a.Config.Set("risk_appetite", fmt.Sprintf("%d", risk))
+	decisions, err := newDecisionClient(a.Config, nil)
+	if err != nil {
+		return err
+	}
 	if err := a.Config.Save(); err != nil {
 		return err
 	}
 	a.Client = provider.New(a.Config, nil)
-	if strings.TrimSpace(a.Config.SystemOneKey) != "" && strings.TrimSpace(a.Config.SystemOneModel) != "" {
-		a.SystemOne, err = systemone.New(a.Config.SystemOneKey, a.Config.SystemOneAPI, a.Config.SystemOneModel, nil)
-		if err != nil {
-			return err
-		}
-	} else {
-		a.SystemOne = nil
-	}
+	a.SystemOne = decisions
 	a.UI.OK("CLAI configuration updated.")
 	a.setupCommandAlias(ctx)
 	return nil
@@ -414,7 +412,7 @@ func (a *Application) processRequest(ctx context.Context, query string, opts req
 			definitions = a.toolDefinitions()
 		}
 		// Decide once, before any provider-requested tool can influence the
-		// mode. Explicit modes and System One decisions are already routed.
+		// mode. Explicit modes and separate intent decisions are already routed.
 		offer := kind == "auto" && round == 0 && a.canOfferAgent()
 		response, err := a.nextResponse(ctx, kind, provider.Request{
 			Tools: definitions, PreviousResponseID: previousResponseID, AllowAgentOffer: offer,
@@ -527,7 +525,7 @@ func (a *Application) routeIntent(ctx context.Context, query, requestedKind stri
 			AllowAgentOffer: offer,
 		})
 		if err != nil {
-			return "", fmt.Errorf("route intent with system one: %w", err)
+			return "", decisionError(a.Config, "route intent", err)
 		}
 		switch decision.Intent {
 		case systemone.IntentAgent:
@@ -541,13 +539,13 @@ func (a *Application) routeIntent(ctx context.Context, query, requestedKind stri
 			return "how_to", nil
 		case systemone.IntentClearHistory:
 			if !systemone.ValidConfidence(decision.Confidence) || decision.Confidence < 0.65 {
-				return "", fmt.Errorf("system one history-clear intent is uncertain; use the explicit clear command to clear history")
+				return "", fmt.Errorf("%s history-clear intent is uncertain. Use the explicit clear command to clear history", decisionName(a.Config))
 			}
 			return "clear_history", nil
 		case systemone.IntentExecute:
 			return "execute", nil
 		default:
-			return "", fmt.Errorf("system one returned unknown intent %q", decision.Intent)
+			return "", fmt.Errorf("%s returned unknown intent %q", decisionName(a.Config), decision.Intent)
 		}
 	}
 	return "auto", nil
@@ -564,7 +562,7 @@ func (a *Application) auditRisk(ctx context.Context, query string, reply *model.
 		LLMRisk:     reply.Risk,
 	})
 	if err != nil {
-		return false, fmt.Errorf("audit risk with system one: %w", err)
+		return false, decisionError(a.Config, "audit risk", err)
 	}
 	auditedRisk := NormalizeRisk(systemOneRisk(decision.Risk), reply.Command)
 	// A user-supplied check has no model label. For generated commands

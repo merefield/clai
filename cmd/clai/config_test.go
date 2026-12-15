@@ -91,6 +91,29 @@ func TestConfigShowIsReadOnlyWithoutAKey(t *testing.T) {
 	}
 }
 
+func TestConfigShowOpenAIDecisions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "decisions.cfg")
+	t.Setenv("CLAI_CONFIG", path)
+	settings := "key=secret-main\nmodel=gpt-6.2-sol\nsystem_one_key=secret-jev\ndecision_provider=openai\n"
+	for _, tc := range []struct{ extra, want string }{
+		{"", "Reuses main OpenAI key"},
+		{"openai_decisions_key=secret-service\n", "Separate OpenAI key"},
+		{"api=http://localhost:11434/api/chat\n", "openai_decisions_key"},
+		{"decision_provider=secret-misspelling\n", "Invalid decision_provider"},
+	} {
+		if err := os.WriteFile(path, []byte(settings+tc.extra), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := localCommand(t, "config", "show")
+		if err != nil || !strings.Contains(out, tc.want) || strings.Contains(out, "secret") || strings.Contains(out, "api.typesafe.ai") {
+			t.Fatalf("wrong decision provider details or a private value was exposed: %v", err)
+		}
+		if tc.extra == "" && (!strings.Contains(out, "OpenAI Decisions · api.openai.com") || !strings.Contains(out, "gpt-6-luna") || !strings.Contains(out, "gpt-6.2-sol")) {
+			t.Fatal("main model and decision model must be distinguished")
+		}
+	}
+}
+
 func TestConfigShowDisplaysEffectivePolicyAndKeepsSecretsPrivate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "alternate.cfg")

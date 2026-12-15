@@ -23,6 +23,7 @@ This example has [command-result sharing](#history-and-command-result-sharing) e
 - OpenAI, OpenAI-compatible, Ollama, Anthropic, and Gemini API adapters
 - Structured command, explanation, risk, and missing-variable responses
 - Green, amber, and red command risk levels
+- Optional [intent routing and risk review](#intent-routing-and-risk-auditing) with OpenAI Decisions or TypeSafe Jev
 - Review, edit, approval, and additional danger-zone confirmation
 - Copy proposed commands and shell examples to the clipboard, including over supported SSH terminals
 - Hand off interactive commands to your shell for review and execution
@@ -253,7 +254,7 @@ clai find the documented build command, run it and verify the binary
 
 The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. By default, if CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. CLAI discards any command included in the routing decision.
 
-The decision happens before the first tool call for each ordinary request. System One can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
+The decision happens before the first tool call for each ordinary request. An optional [decision provider](#intent-routing-and-risk-auditing) can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
 
 Use **`clai --agent`** to select the mode directly, including when the model missed a multi-step task.
 
@@ -359,7 +360,7 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 | `clai --setup` | Compatibility alias for `setup`. |
 | `clai config show` | [Inspect effective settings offline](#inspect-your-settings-offline). Use `/config show` in a session. |
 | `clai config --help` | Show local configuration help and explain the approval and agent settings. |
-| `clai --question <question>` | Answer-only mode using `question_query`, with or without System One; proposed shell commands are not executed. |
+| `clai --question <question>` | Answer-only mode using `question_query`. Skips intent routing and prevents proposed shell commands from running. |
 | `clai --project <question>` | Grant read-only project access for one question, including when input is redirected. |
 | `clai --execute <request>` | Request a command directly, bypassing intent routing. Syntax checks, risk auditing, and approval still apply. |
 | `clai --agent <task>` or `clai agent <task>` | Work through one task in a terminal. Use `/agent <task>` inside an interactive session. |
@@ -466,7 +467,7 @@ The alias forwards the same command-line arguments to CLAI. Both command names u
 
 ## Privacy and risk
 
-[Settings](#choose-what-to-allow) · [Data sent to the model](#what-goes-to-the-language-model) · [Command approvals](#command-safety-workflow) · [System One](#intent-routing-and-risk-auditing) · [Agent safeguards](#agent-mode-safeguards) · [History](#history-and-command-result-sharing)
+[Settings](#choose-what-to-allow) · [Data sent to the model](#what-goes-to-the-language-model) · [Command approvals](#command-safety-workflow) · [Intent and risk review](#intent-routing-and-risk-auditing) · [Agent safeguards](#agent-mode-safeguards) · [History](#history-and-command-result-sharing)
 
 **By default, CLAI asks before running each Bash command.** Sending a request to a model happens earlier. Declining a command stops execution, but the provider may already have received your question, previous conversation and local guidance.
 
@@ -503,11 +504,12 @@ Set `project_files_enabled=true` again to allow the built-in project reader. Thi
 
 ### What goes to the language model
 
-The main model is the one configured with `api` and `model`. Check the endpoint before sharing sensitive information. [System One](#intent-routing-and-risk-auditing) is a separate, optional service, including when your main model runs locally.
+The main model is the one configured with `api` and `model`. Check the endpoint before sharing sensitive information. An optional [decision provider](#intent-routing-and-risk-auditing) receives separate requests, even when your main model runs locally.
 
 | When | What CLAI can send |
 | --- | --- |
 | A normal model request | Your request, conversation history, prompt instructions, OS and architecture, username, home directory, locale, config and history paths. `expose_current_dir=true` also sends the working directory. Turning it off removes that field, though paths can still appear elsewhere. |
+| You enable OpenAI Decisions or System One | Routing sends your current request and whether history exists. Risk review sends your request, the proposed command, its risk label and explanation. This includes agent edits and any final check before approval. |
 | Local context is enabled | Applicable [AGENTS.md](#agentsmd-guidance) text, a [skill](#agent-skills) index, active skill instructions and requested references. These can be sent **before any project access prompt**. `skills_auto_activate=false` requires explicit selection. Use `skills_enabled=false` to omit the index too. |
 | You grant [project access](#ask-about-a-project) | File names, search matches and text excerpts from the project root for this request. The reader skips hidden files, symlinks and common credential files. Git ignore rules do not control access. |
 | A model proposal fails the local syntax check | The proposed command and a Bash diagnostic for one repair attempt. If you filled in placeholders, CLAI uses the original template and a diagnostic for that template or a generic explanation. |
@@ -523,7 +525,7 @@ The same checks apply to **each Bash proposal**, including every step of an agen
 
 1. **Prepare the proposal.** The model returns a Bash command (`cmd`), explanation (`info`), risk level and any missing `variables`. CLAI asks for missing values, shell-quotes substitutions and blocks unresolved placeholders.
 2. **Check syntax locally.** CLAI runs Bash in parse-only mode (`bash -n`) with startup hooks disabled. This checks grammar without executing the command. A valid proposal needs no repair call. If the single repair also fails, CLAI stops. The parser cannot verify flags, paths, permissions or intent.
-3. **Assess the final command.** CLAI uses the model's risk label and any [System One audit](#intent-routing-and-risk-auditing) after repairs. An unknown risk on a command is treated as red.
+3. **Assess the final command.** CLAI uses the model's risk label and any [independent risk review](#intent-routing-and-risk-auditing) after repairs. An unknown risk on a command is treated as red.
 4. **Apply your policy.** CLAI displays the command and explanation. The table shows when it can run automatically. Additional safeguards can still require confirmation or stop execution.
 
 | Proposed risk | `risk_appetite=0` (default) | `risk_appetite=1` | `risk_appetite=2` |
@@ -546,20 +548,22 @@ Approved commands run through `bash -o errexit -o pipefail -c`. They inherit ter
 
 ### Intent routing and risk auditing
 
-Set `system_one_key` to enable System One with the configured `system_one_api` and `system_one_model`. Leave the key empty to keep this service off.
+You can [choose OpenAI Decisions or TypeSafe Jev](#openai-decisions-or-typesafe-jev) for two jobs. Both services are off on a fresh installation. When enabled, each decision is a separate API call and may incur charges.
 
-- **Routing** sends the current request and whether history exists. System One can identify a command, a question, shell instructions, history clearing or an eligible multi-step task. Explicit modes skip routing. The main model uses conversation history to resolve follow-ups.
-- **Auditing** sends the request, proposed command, risk label and explanation. This happens **before you see the command**, including filled values and, in agent mode, each edit. An explanation can quote file contents or command output. System One can raise the risk. It cannot lower it. Low confidence forces confirmation, and an audit error stops execution.
+- **Routing** sends the current request and a yes/no indication of whether history exists. It can select an answer, shell instructions, a command proposal, a history reset or an eligible agent task. For example, “show free disk space” needs live data, while “how do I show free disk space?” can use a command example. Explicit modes skip this call.
+- **Risk review** sends the request, final proposed command, risk label and explanation after any syntax repair and **before you see the command**. Filled values, edits in agent mode and the optional `--check` command can be shared. Explanations can quote file contents or command output. This applies even with `share_command_results=false`.
 
-A question such as `clai "how much disk space is free?"` can need a live command. A how-to question can produce a copyable example instead. For a request routed to execution or selected with `--execute`, CLAI retries once if the provider omits the command. It also retries a missing shell example when System One selects how-to guidance. If the retry fails, CLAI shows any clarification or blocker.
+The auditor can raise the main model's risk rating. It cannot lower it. A risk decision with confidence below `0.65` forces confirmation. If the chosen service fails, refuses a decision or returns an invalid answer, CLAI stops the request. It does not switch services or silently skip the review.
+
+For a request routed to execution or selected with `--execute`, CLAI retries once if the provider omits the command. It also retries a missing shell example when the router selects how-to guidance. If the retry fails, CLAI shows any clarification or blocker.
 
 ### Agent mode safeguards
 
 Even with `agent_appetite=1` and `risk_appetite=2`, a task can run green and amber steps automatically but must pause before a red step. For example, CLAI might run an amber build, then ask before deleting an old build directory labelled red.
 
 - **One task at a time.** An explicit agent request asks before contacting the model by default. An automatic offer follows the initial routing decision. CLAI discards any command in that decision. Only `agent_appetite=1` skips task consent. Project reads still require separate permission. External MCP calls are disabled during the task.
-- **Every command is checked.** Each step starts a fresh Bash process in the original directory. Edits get another syntax check and, when configured, another audit. Without System One, an edited agent command is treated as red. The next step sees the approved edit and its final risk.
-- **Your final check always requires approval.** Neither appetite setting can authorise `--check`. System One receives the command for risk review when configured. An audit error blocks the check. Without an auditor or with low confidence, CLAI uses red-command approval because there is no risk label from the main model. The usual `confirm_dangerous_commands` setting controls the second prompt.
+- **Every command is checked.** Each step starts a fresh Bash process in the original directory. Edits get another syntax check and, when configured, another audit. Without a separate auditor, an edited agent command is treated as red. The next step sees the approved edit and its final risk.
+- **Your final check always requires approval.** Neither appetite setting can authorise `--check`. If enabled, the decision provider receives the check for risk review before approval. An audit error blocks the check. Without an auditor or with low confidence, CLAI uses red-command approval because there is no risk label from the main model. The usual `confirm_dangerous_commands` setting controls the second prompt.
 - **Action limit.** Each command proposal, syntax repair and individual tool call counts towards `agent_max_actions`. CLAI can spend one action checking for a missed initial file read. A file tool name in the command field cannot grant a read. At the limit CLAI requests a summary with tools and execution disabled. It blocks duplicate reads between commands and requires approval for repeated commands without new evidence.
 - **Recursion checks.** Agent mode rejects direct calls to CLAI in Bash command positions. Before execution, Linux and macOS register a temporary file lock and Windows registers a named event. This lets ordinary and agent requests detect a live CLAI ancestor, even with a renamed binary or cleared environment. Registration failure blocks execution. Detection depends on the operating system exposing the parent processes.
 - **Stopping.** Declining, handing off to the shell or pressing Ctrl+C ends the task. On Unix, Ctrl+C gives the foreground group 500 ms to clean up before SIGTERM and another 250 ms before SIGKILL. Detached processes may survive. Stopping cannot undo changes already made.
@@ -734,13 +738,37 @@ temp=0.1
 reasoning=true
 ```
 
-Example System One configuration for TypeSafe Jev:
+### OpenAI Decisions or TypeSafe Jev
+
+Your main provider still writes the answers and proposes commands. Choose one optional service to [route requests and review commands](#intent-routing-and-risk-auditing).
+
+If `api` already uses `https://api.openai.com`, enable **OpenAI Decisions** by adding or changing one line in your CLAI config.
 
 ```ini
+decision_provider=openai
+```
+
+CLAI reuses your existing `key`. Keep your usual `api` and `model`. The [Decisions API](https://developers.openai.com/api/docs/guides/decisions) uses its own endpoint (`https://api.openai.com/v1/decisions`) and model (`gpt-6-luna`), even when the main model is different.
+
+**With another provider**, including Ollama or an OpenAI-compatible gateway, supply a separate OpenAI key. This also lets you override the main OpenAI key for decision calls.
+
+```ini
+decision_provider=openai
+openai_decisions_key=sk-...
+```
+
+CLAI only reuses the main key on the official OpenAI HTTPS origin. It never uses `system_one_key` for OpenAI Decisions. A missing required key stops the request.
+
+Existing System One configurations keep working without edits. To switch back to **TypeSafe Jev**, use the following settings.
+
+```ini
+decision_provider=system_one
 system_one_key=ts-...
 system_one_api=https://api.typesafe.ai/v1/systemone
 system_one_model=jev-latest
 ```
+
+**Turn off both services** with `decision_provider=off` to keep the saved keys for later. Restart CLAI after editing the file. Run `clai config show` to check the active auditor and, for OpenAI Decisions, the model and key source. This inspection works offline and hides the keys.
 
 ## Local context quickstart
 
@@ -884,7 +912,7 @@ Eligible references are `.md`, `.txt`, `.rst` and `.adoc` files at the skill roo
 
 Discovery is limited to six directory levels below each collection root, 2,000 scheduled directories and 512 candidate skills, with at most 512 entries in each scanned directory. Cycles and duplicate directory aliases are skipped; limit and traversal diagnostics are visible. Reference listings allow 32 paths, four nested levels and 256 examined entries; a reference subdirectory with over 128 entries is omitted. Each request permits eight reference calls. YAML frontmatter is capped at 8 KiB. Relative symlinks are accepted only within the applicable allowed root: global configuration directory for AGENTS, project root for project AGENTS, the selected skills collection for skill discovery, or the active skill directory for references. Collection roots must themselves resolve within the home/project scope. Absolute symlinks are unsupported even when their apparent target is inside a permitted root. These are deliberate compatibility limits.
 
-Applicable guidance, the bounded skill metadata index, activated instructions and requested references are sent to the configured response provider. They are untrusted content and cannot change CLAI configuration, execute scripts, grant tool permissions, or bypass command review. They are not supplied separately to System One routing or auditing. Expanded instruction documents are not stored in history, and reference results are redacted before history is saved; model answers and user messages retain normal history behavior. Only use local instructions you are willing to share with that provider.
+Applicable guidance, the bounded skill metadata index, activated instructions and requested references are sent to the configured response provider. They are untrusted content and cannot change CLAI configuration, execute scripts, grant tool permissions, or bypass command review. CLAI does not attach these documents to intent or risk requests. A proposed command or its explanation may still quote them. Expanded instruction documents are not stored in history, and reference results are redacted before history is saved; model answers and user messages retain normal history behavior. Only use local instructions you are willing to share with that provider.
 
 ### OpenAI CLI example
 
@@ -909,7 +937,9 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `temp` | empty | [Optional sampling temperature](#optional-temperature). A missing or blank value uses the provider default. Zero is explicit. Invalid non-empty values fall back to `0.1`. |
 | `tokens` | `500` | Maximum requested output tokens. Invalid or non-positive values fall back to `500`. |
 | `reasoning` | empty | Optional reasoning-effort value; provider behavior is described above. |
-| `system_one_key` | empty | Optional System One-compatible API credential for typed intent routing and risk auditing. |
+| `decision_provider` | `system_one` | [Select the router and auditor](#openai-decisions-or-typesafe-jev). `system_one` uses Jev when configured. `openai` selects Decisions. `off` disables both. |
+| `openai_decisions_key` | empty | Overrides `key` for OpenAI Decisions only. Required when the main endpoint is outside the official OpenAI HTTPS origin. |
+| `system_one_key` | empty | Separate Jev credential. Leave blank to keep System One disabled. |
 | `system_one_api` | `https://api.typesafe.ai/v1/systemone` | System One-compatible HTTPS evaluation endpoint. Used only when key, API, and model are all present. Redirects must remain on the configured HTTPS origin (same host and port). |
 | `system_one_model` | `jev-latest` | System One model used for typed judgments. |
 | `use_tools` | `false` | Enable external MCP discovery and invocation. Internal project and skill readers operate independently. |
@@ -922,7 +952,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |
 | `risk_appetite` | `0` | Automatic execution policy from `0` through `2`; invalid values fall back to `0`. |
 | `exec_query` | empty | Replace the built-in command-generation guidance when set. |
-| `question_query` | empty | Replace answer-only guidance for `clai --question <question>` or requests routed as questions by System One. Ordinary requests without System One use `exec_query`, regardless of punctuation. |
+| `question_query` | empty | Replace answer-only guidance for `clai --question <question>` or requests routed as questions by a decision provider. Ordinary requests without a decision provider use `exec_query`, regardless of punctuation. |
 | `error_query` | empty | Replace the built-in error-recovery guidance when set. |
 | `agents_enabled` | `true` | Discover applicable AGENTS guidance. |
 | `agents_max_bytes` | `32768` | Aggregate guidance bytes; capped at 4 MiB. |
@@ -1125,6 +1155,7 @@ CLAI keeps orchestration separate from operating-system and provider boundaries:
 | `internal/history` | JSON history, retention, rendering, clearing, and atomic persistence. |
 | `internal/model` | Shared typed messages, tool calls, replies, risks, and command results. |
 | `internal/provider` | Native HTTP payloads, authentication, response parsing, and provider-specific structured output. |
+| `internal/systemone` | OpenAI Decisions and TypeSafe Jev clients for intent routing and command risk review. |
 | `internal/projectfiles` | Bounded project listings, text search, line-range reads and file exclusions. |
 | `internal/runner` | Context-aware Bash execution, live output, capture, and result truncation. |
 | `internal/ui` | Inline terminal styling, prompts, secret input, setup, confirmations, and spinner. |

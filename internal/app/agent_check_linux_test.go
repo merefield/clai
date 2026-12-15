@@ -14,6 +14,42 @@ import (
 	"github.com/merefield/clai/internal/systemone"
 )
 
+func TestOpenAIDecisionsReviewAgentEditsAndTheExactCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict, input string
+		passed, prompted     bool
+	}{
+		{"approved", decisionGreen, "y\n", true, true},
+		{"declined", decisionGreen, "n\n", false, true},
+		{"refused by auditor", decisionRefusal, "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			a.Client = &fakeClient{responses: []provider.Response{step("pwd", model.RiskNone), summary()}}
+			calls := useDecisions(t, a, decisionGreen, decisionGreen, tc.verdict)
+			master := useTestTerminal(t, a, out)
+			if _, err := master.WriteString("y\ne\nprintf edited\ny\n" + tc.input); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			err := a.Run(ctx, []string{"--agent", "--check", exactCheck, agentGoal})
+			want := []string{"printf edited"}
+			if tc.passed {
+				want = append(want, exactCheck)
+			}
+			log := out.String()
+			notice, consent := strings.Index(log, "OpenAI Decisions receives the check"), strings.Index(log, "allow agent mode")
+			if (err == nil) != tc.passed || ctx.Err() != nil || notice < 0 || notice >= consent ||
+				!strings.Contains(log, "OpenAI Decisions · api.openai.com") || strings.Contains(log, "System One") ||
+				strings.Contains(log, "run verification?") != tc.prompted || !slices.Equal(*calls, []string{"pwd", "printf edited", exactCheck}) ||
+				!slices.Equal(a.Runner.(*fakeRunner).calls, want) {
+				t.Fatalf("error %v, decisions %v, output %s", err, *calls, log)
+			}
+		})
+	}
+}
+
 func TestCheckIsSeparateFromASingleActionTask(t *testing.T) {
 	a, out, _ := contextFixture(t)
 	a.Config.Set("agent_max_actions", "1")

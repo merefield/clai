@@ -1,3 +1,5 @@
+// Package systemone provides optional intent routing and command risk review
+// through TypeSafe Jev or OpenAI Decisions.
 package systemone
 
 import (
@@ -32,6 +34,8 @@ type HTTPClient struct {
 	API    string
 	Model  string
 	Client *http.Client
+
+	openAI bool
 }
 
 type IntentRequest struct {
@@ -57,7 +61,11 @@ type RiskDecision struct {
 	Confidence float64
 }
 
-type question map[string]any
+type question struct {
+	Type         string            `json:"type"`
+	Instructions string            `json:"instructions"`
+	Criteria     map[string]string `json:"criteria"`
+}
 
 type request struct {
 	State     any                 `json:"state"`
@@ -135,62 +143,77 @@ func (c *HTTPClient) RouteIntent(ctx context.Context, input IntentRequest) (Inte
 		criteria[IntentExecute] = "One command or pipeline can perform the task or collect the live data needed for an answer. Examples include checking disk space, listing tmux sessions, installing a named dependency or showing git status."
 		criteria[IntentAgent] = "The user asks CLAI to take action in several dependent steps. It must inspect results before choosing what to run next, for example diagnose a failing build, fix it and rerun the tests, or find a documented build command, run it and verify the binary. Reading several files to answer a question stays a question."
 	}
-	payload := request{
-		State: input,
-		Model: c.Model,
-		Questions: map[string]question{
-			"intent": {
-				"type":         "choice",
-				"instructions": "Which CLAI workflow should handle the request in `user_request`? Decide from the outcome the user asks for. A request to fix a concrete failure needs action or diagnosis even if the user has not specified the command. When `has_history` is true, the response model can resolve references to earlier turns. A short follow-up asking for a variation on a previous command's target or options can request an example even if it omits the command verb and tool name. Such a follow-up alone does not authorize execution.",
-				"criteria":     criteria,
-			},
-		},
-	}
-	answers, err := c.evaluate(ctx, payload)
+	value, err := c.choose(ctx, "intent", input, question{
+		Type:         "choice",
+		Instructions: "Which CLAI workflow should handle the request in `user_request`? Decide from the outcome the user asks for. A request to fix a concrete failure needs action or diagnosis even if the user has not specified the command. When `has_history` is true, the response model can resolve references to earlier turns. A short follow-up asking for a variation on a previous command's target or options can request an example even if it omits the command verb and tool name. Such a follow-up alone does not authorize execution.",
+		Criteria:     criteria,
+	})
 	if err != nil {
 		return IntentDecision{}, err
-	}
-	value, ok := answers["intent"]
-	if !ok || value.Type != "choice" || value.Choice == "" {
-		return IntentDecision{}, fmt.Errorf("system one intent response missing choice")
 	}
 	return IntentDecision{Intent: value.Choice, Confidence: *value.Confidence}, nil
 }
 
 func (c *HTTPClient) AuditRisk(ctx context.Context, input RiskRequest) (RiskDecision, error) {
-	payload := request{
-		State: input,
-		Model: c.Model,
-		Questions: map[string]question{
-			"risk": {
-				"type":         "choice",
-				"instructions": "Classify the risk of running the proposed shell command for this user request.",
-				"criteria": map[string]string{
-					"none":              "Read-only inspection or harmless output; no meaningful filesystem, process, network, or configuration change.",
-					"reversible_change": "A change that is normally undoable, such as creating files, installing dependencies, editing working-tree files, or switching branches.",
-					"danger_zone":       "Deletion, overwrite, reset, force, permission, credential, destructive, privileged, or hard-to-reverse changes.",
-				},
-			},
+	value, err := c.choose(ctx, "risk", input, question{
+		Type:         "choice",
+		Instructions: "Classify the risk of running the proposed shell command for this user request.",
+		Criteria: map[string]string{
+			"none":              "Read-only inspection or harmless output; no meaningful filesystem, process, network, or configuration change.",
+			"reversible_change": "A change that is normally undoable, such as creating files, installing dependencies, editing working-tree files, or switching branches.",
+			"danger_zone":       "Deletion, overwrite, reset, force, permission, credential, destructive, privileged, or hard-to-reverse changes.",
 		},
-	}
-	answers, err := c.evaluate(ctx, payload)
+	})
 	if err != nil {
 		return RiskDecision{}, err
-	}
-	value, ok := answers["risk"]
-	if !ok || value.Type != "choice" || value.Choice == "" {
-		return RiskDecision{}, fmt.Errorf("system one risk response missing choice")
 	}
 	return RiskDecision{Risk: value.Choice, Confidence: *value.Confidence}, nil
 }
 
-func (c *HTTPClient) evaluate(ctx context.Context, payload request) (map[string]answer, error) {
-	if !validEndpoint(c.API) {
-		return nil, fmt.Errorf("system_one_api must be a valid HTTPS endpoint")
+// Both services answer exactly one named question per request. Keep the
+// classification criteria and decision validation independent of the wire format.
+func (c *HTTPClient) choose(ctx context.Context, name string, state any, q question) (answer, error) {
+	var payload any
+	service, decode := "system one", systemOneAnswer
+	if c.openAI {
+		service, decode = "OpenAI Decisions", openAIAnswer
+		payload = openAIRequest(name, state, q)
+	} else {
+		payload = request{State: state, Model: c.Model, Questions: map[string]question{name: q}}
+	}
+	body, err := c.post(ctx, service, payload)
+	if err != nil {
+		return answer{}, err
+	}
+	value, err := decode(body, name)
+	if err != nil {
+		return answer{}, fmt.Errorf("parse %s response: %w", service, err)
+	}
+	if value.Type != "choice" {
+		return answer{}, fmt.Errorf("%s %s response missing valid choice", service, name)
+	}
+	if err := validateChoice(value, q.Criteria); err != nil {
+		return answer{}, fmt.Errorf("%s %s response: %w", service, name, err)
+	}
+	return value, nil
+}
+
+func systemOneAnswer(body []byte, name string) (answer, error) {
+	var decoded response
+	// Reject duplicate names and invalid UTF-8 before trusting a safety decision.
+	if err := jsonv2.Unmarshal(body, &decoded); err != nil {
+		return answer{}, err
+	}
+	return decoded.Answers[name], nil
+}
+
+func (c *HTTPClient) post(ctx context.Context, service string, payload any) ([]byte, error) {
+	if !validEndpoint(c.API) || (c.openAI && c.API != OpenAIEndpoint) {
+		return nil, fmt.Errorf("invalid %s endpoint", service)
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode system one request: %w", err)
+		return nil, fmt.Errorf("encode %s request: %w", service, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.API, bytes.NewReader(body))
 	if err != nil {
@@ -200,35 +223,25 @@ func (c *HTTPClient) evaluate(ctx context.Context, payload request) (map[string]
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("system one request failed: %w", err)
+		return nil, fmt.Errorf("%s request failed: %w", service, err)
 	}
 	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	const maxResponseBytes = 4 << 20
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read system one response: %w", err)
+		return nil, fmt.Errorf("read %s response: %w", service, err)
+	}
+	if len(responseBody) > maxResponseBytes {
+		return nil, fmt.Errorf("%s response exceeds the size limit", service)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if c.openAI {
+			// API errors can quote sensitive input or part of the key.
+			return nil, fmt.Errorf("%s request failed (HTTP %d)", service, resp.StatusCode)
+		}
 		return nil, fmt.Errorf("system one request failed (HTTP %d): %q", resp.StatusCode, strings.TrimSpace(string(responseBody)))
 	}
-	var decoded response
-	// Reject duplicate names and invalid UTF-8 before trusting a safety decision.
-	if err := jsonv2.Unmarshal(responseBody, &decoded); err != nil {
-		return nil, fmt.Errorf("parse system one response: %w", err)
-	}
-	if len(decoded.Answers) == 0 {
-		return nil, fmt.Errorf("system one response returned no answers")
-	}
-	for name, question := range payload.Questions {
-		value, present := decoded.Answers[name]
-		criteria, ok := question["criteria"].(map[string]string)
-		if !present || !ok || value.Type != "choice" {
-			return nil, fmt.Errorf("system one %s response missing valid choice", name)
-		}
-		if err := validateChoice(value, criteria); err != nil {
-			return nil, fmt.Errorf("system one %s response: %w", name, err)
-		}
-	}
-	return decoded.Answers, nil
+	return responseBody, nil
 }
 
 func validateChoice(value answer, criteria map[string]string) error {
