@@ -23,17 +23,37 @@ var errUnavailable = errors.New("path is unavailable or excluded from project re
 type privatePath struct {
 	name    string
 	initial os.FileInfo
+	parent  os.FileInfo
+}
+
+// Atomic saves use <base>.tmp.<random>. The temporary file has its own
+// identity and can exist before the destination does. Match its directory
+// through both the original and current spelling of a symlinked parent.
+func (p privatePath) matchesName(dir *os.Root, name string) bool {
+	base := filepath.Base(p.name)
+	if !strings.EqualFold(name, base) && !strings.HasPrefix(strings.ToLower(name), strings.ToLower(base)+".tmp.") {
+		return false
+	}
+	parent := filepath.Dir(p.name)
+	if strings.EqualFold(filepath.Clean(dir.Name()), parent) {
+		return true
+	}
+	actual, err := dir.Stat(".")
+	if err != nil || (p.parent != nil && os.SameFile(p.parent, actual)) {
+		return true
+	}
+	current, err := os.Stat(parent)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	return os.SameFile(current, actual)
 }
 
 // Config and history are saved by atomic rename. Protect the pathname even
 // before creation, and the original and current file identities for aliases.
-func (r *Reader) excluded(name string, info os.FileInfo) bool {
+func (r *Reader) excluded(dir *os.Root, name string, info os.FileInfo) bool {
 	for _, p := range r.private {
-		if strings.EqualFold(name, p.name) || (p.initial != nil && os.SameFile(p.initial, info)) {
-			return true
-		}
-		// CLAI writes private data to a sibling temporary file before rename.
-		if strings.HasPrefix(name, p.name+".tmp.") {
+		if (dir != nil && p.matchesName(dir, name)) || (p.initial != nil && os.SameFile(p.initial, info)) {
 			return true
 		}
 		current, err := os.Stat(p.name)
@@ -83,7 +103,7 @@ func (r *Reader) entry(root *os.Root, name string) (os.FileInfo, error) {
 	if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
 		return nil, errUnavailable
 	}
-	if r.excluded(filepath.Join(root.Name(), name), info) {
+	if r.excluded(root, name, info) {
 		return nil, errUnavailable
 	}
 	return info, nil
@@ -108,7 +128,7 @@ func (r *Reader) directory(name string) (*os.Root, error) {
 			dir.Close()
 			return nil, errUnavailable
 		}
-		child, err := dir.OpenRoot(part)
+		child, err := dir.OpenRoot(part + directorySuffix)
 		dir.Close()
 		if err != nil {
 			return nil, errUnavailable
@@ -127,13 +147,13 @@ func readText(dir *os.Root, name string, info os.FileInfo, remaining *int) (stri
 	if !info.Mode().IsRegular() || info.Size() > int64(min(maxFileBytes, *remaining)) {
 		return "", errors.New("expected a regular text file up to 1 MiB within the remaining budget")
 	}
-	f, err := dir.Open(name)
+	f, err := dir.OpenFile(name, os.O_RDONLY|readFlags, 0)
 	if err != nil {
 		return "", errUnavailable
 	}
 	defer f.Close()
 	actual, err := f.Stat()
-	if err != nil || !os.SameFile(info, actual) {
+	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
 		return "", errUnavailable
 	}
 	limit := min(maxFileBytes, *remaining)

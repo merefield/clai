@@ -49,13 +49,17 @@ func (r *Reader) Open(directory string, privatePaths ...string) error {
 		if err != nil && !os.IsNotExist(err) {
 			return errors.New("cannot determine private CLAI paths")
 		}
-		r.private = append(r.private, privatePath{absolute, info})
+		parent, err := os.Stat(filepath.Dir(absolute))
+		if err != nil && !os.IsNotExist(err) {
+			return errors.New("cannot determine private CLAI directory")
+		}
+		r.private = append(r.private, privatePath{name: absolute, initial: info, parent: parent})
 	}
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() {
 		return errUnavailable
 	}
-	root, err := os.OpenRoot(directory)
+	root, err := os.OpenRoot(directory + directorySuffix)
 	if err != nil {
 		return errors.New("cannot open the project directory")
 	}
@@ -64,7 +68,7 @@ func (r *Reader) Open(directory string, privatePaths ...string) error {
 		root.Close()
 		return errUnavailable
 	}
-	if r.excluded(directory, actual) {
+	if r.excluded(nil, "", actual) {
 		root.Close()
 		return errors.New("run CLAI inside a project directory to share files")
 	}

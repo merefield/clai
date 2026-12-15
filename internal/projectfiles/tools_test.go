@@ -236,3 +236,30 @@ func TestPrivatePathsRemainBlockedAcrossAtomicSavesAndCreation(t *testing.T) {
 		t.Fatalf("searched private files: %+v", search)
 	}
 }
+
+func TestTemporaryFilesOfSymlinkedPrivateParentsAreExcluded(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "project")
+	dir := filepath.Join(root, "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skipf("cannot create directory link: %v", err)
+	}
+	// Neither the private destination nor the temporary file exists at Open.
+	registry := openTools(t, root, filepath.Join(alias, "options.cfg"))
+	writeFile(t, root, "state/options.cfg.tmp.123456", "sensitive contents")
+	writeFile(t, root, "docs/options.cfg.tmp.123456", "public contents")
+	if result, err := registry.Execute(t.Context(), Read, `{"path":"state/options.cfg.tmp.123456"}`); err == nil {
+		t.Fatalf("read private temporary file through another parent name: %s", result)
+	}
+	if result := call[scanResult](t, registry, List, `{"path":"state"}`); len(result.Matches) != 0 {
+		t.Fatalf("listed private temporary file: %+v", result)
+	}
+	found := call[scanResult](t, registry, Search, `{"path":".","query":"contents"}`)
+	if len(found.Matches) != 1 || found.Matches[0].Text != "public contents" {
+		t.Fatalf("expected only the unrelated public file: %+v", found)
+	}
+}
