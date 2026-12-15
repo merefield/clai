@@ -12,7 +12,9 @@ clai list files by size
 clai how much is 3 times pi
 ```
 
-![CLAI command suggestion and confirmation flow](docs/assets/examples.png)
+![CLAI runs ls after approval, interprets the listing and cancels a proposed deletion.](docs/assets/examples.png)
+
+This example has [command-result sharing](#history-and-command-result-sharing) enabled. It is off by default for ordinary commands.
 
 ## Features
 
@@ -162,6 +164,21 @@ Upgrades preserve existing settings. Use `clai setup` to change the model or end
 
 Configuration is stored in `~/.config/clai.cfg`. See [Privacy and risk](#privacy-and-risk) before enabling automatic execution, sharing output or working with a sensitive project.
 
+### Inspect your settings offline
+
+Run these commands before setup or whenever you want to check what CLAI can do.
+
+```bash
+clai config show
+clai config --help
+```
+
+`clai config show` displays the active config path, provider host, model, risk auditor, approval policy, agent action limit and sharing settings. It also shows whether project reads are available with the selected provider. These are local settings. CLAI does not test the key or contact the provider.
+
+Both commands work without an API key. They leave your config and history untouched and start no external tools. If the config file is missing, `show` previews the first-run defaults without creating it. API keys, URL credentials, endpoint paths, query strings and custom prompts stay hidden. Review the file path, hostnames and model name before sharing a screenshot.
+
+Inside a session, use `/config show` to see the settings in memory, including changes made with `/skills off`. Use `clai setup` or edit the displayed file to change saved settings, then restart CLAI. To start a natural-language request with the word `config`, use `clai -- config ...`.
+
 ## Usage
 
 Pass a request as separate shell arguments:
@@ -290,14 +307,14 @@ CLAI checks the Bash syntax locally before starting work. After a normal agent s
 The check is separate from the agent's actions and always requires your approval. Without a risk auditor, the [red-command safeguards](#agent-mode-safeguards) apply, so the default prompts look like this.
 
 ```text
-  Verification
-   go test ./...
-  DANGER ZONE:
+  ▸ Verification
+    go test ./...
+  ! DANGER ZONE:
 
   › run verification? [y/c/t/N] (c: copy, t: return to shell): y
   › danger zone command, are you sure? [y/c/N] (c: copy): y
 
-  Verification · Failed (exit 1)
+  ! Verification · Failed (exit 1)
 ```
 
 CLAI prints the last line from the actual result, even if the agent reports success. A pass means the command returned zero. Choose a check that covers the outcome you care about.
@@ -320,7 +337,9 @@ CLAI formats answers and command explanations as Markdown when standard output i
 clai --question "Compare git merge and git rebase in a short Markdown table"
 ```
 
-CLAI uses your terminal's palette and width. **▸** marks actions in cyan. A blue **│** separates the explanation from the command, whose green, amber or red color still indicates risk. **── Output** appears only when a command writes to stdout or stderr. **◆** marks the answer, interpretation or agent summary in magenta. Headings, links and code stand out in the response.
+CLAI uses your terminal's palette and width. **▸** marks actions in cyan. A blue **│** separates the explanation from the command, whose green, amber or red color indicates risk. **›** marks a prompt. **── Output** appears only when a command writes to stdout or stderr. CLAI leaves that live output untouched. **◆** marks the answer, interpretation or agent summary in magenta.
+
+Terminal status lines pair a symbol with readable text, such as `✓ Done`, `× Cancelled` or `! Failed (exit 7)`. Redirected output keeps the existing `[ok]`, `[cancel]` and `[error]` markers. Wrapped prompts and explanations line up under their text. In help and settings, long values move below their labels on narrow screens. Context, skill and tool listings keep paths and descriptions with their entries.
 
 Set `hi_contrast=true` to keep the terminal's default text color for prose, including commentary, while retaining Markdown emphasis. `NO_COLOR=1` keeps the labels and layout without ANSI styling. Very narrow terminals, `TERM=dumb`, and redirected output show the original Markdown. Oversized or unusually large table layouts also fall back to the original text.
 
@@ -338,6 +357,8 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 | --- | --- |
 | `clai setup` | Run the configuration wizard. |
 | `clai --setup` | Compatibility alias for `setup`. |
+| `clai config show` | [Inspect effective settings offline](#inspect-your-settings-offline). Use `/config show` in a session. |
+| `clai config --help` | Show local configuration help and explain the approval and agent settings. |
 | `clai --question <question>` | Answer-only mode using `question_query`, with or without System One; proposed shell commands are not executed. |
 | `clai --project <question>` | Grant read-only project access for one question, including when input is redirected. |
 | `clai --execute <request>` | Request a command directly, bypassing intent routing. Syntax checks, risk auditing, and approval still apply. |

@@ -153,7 +153,7 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 		return err
 	}
 	a.UI.Title(CurrentVersion(), a.Tools.Names())
-	a.UI.Info(`Hi! Ask a terminal question or give me a task. Use "/agent <task>" for one multi-step task. Type "exit" when done.`)
+	a.UI.Info("Ask a question or describe a task. Use /agent for multi-step tasks, /config show for settings or exit to quit.")
 	for {
 		query, err := a.UI.PromptContext(ctx, "CLAI> ")
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -172,8 +172,10 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 			}
 			continue
 		}
-		if strings.HasPrefix(query, "/tools") || strings.HasPrefix(query, "/skills") || strings.HasPrefix(query, "/context") {
-			arguments := strings.Fields(strings.TrimPrefix(query, "/"))
+		arguments := strings.Fields(query)
+		switch arguments[0] {
+		case "/config", "/tools", "/skills", "/context":
+			arguments[0] = strings.TrimPrefix(arguments[0], "/")
 			if handled, err := a.handleBuiltIn(ctx, arguments); handled {
 				if err != nil {
 					a.UI.Error(err.Error())
@@ -188,13 +190,13 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 			continue
 		}
 		kind := ""
-		if strings.Fields(query)[0] == "/agent" {
+		if arguments[0] == "/agent" {
 			query = strings.TrimSpace(strings.TrimPrefix(query, "/agent"))
 			if query == "" {
 				a.UI.Error("usage: /agent <task>")
 				continue
 			}
-			if slices.ContainsFunc(strings.Fields(query), isCheckOption) {
+			if slices.ContainsFunc(arguments[1:], isCheckOption) {
 				a.UI.Error("Supply --check from your shell with clai --agent --check '<command>' <task>.")
 				continue
 			}
@@ -213,6 +215,11 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 }
 
 func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, error) {
+	if len(args) > 0 && args[0] == "config" {
+		current := *a.Config
+		current.SkillsAutoActivate = a.skillOptions().Auto && len(a.selectedSkills) == 0
+		return true, ConfigCommand(a.UI, &current, args[1:])
+	}
 	if len(args) == 1 && args[0] == "copy" {
 		return true, a.copyLastCommand(ctx)
 	}
@@ -227,12 +234,12 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 			if err := a.reloadTools(ctx); err != nil {
 				return true, err
 			}
-			fmt.Fprintf(a.UI.Out, "Reloaded %d external tool(s).\n", a.Tools.Len())
+			a.UI.Message(fmt.Sprintf("Reloaded %d external tool(s).", a.Tools.Len()))
 			return true, nil
 		}
 		if a.ToolManager == nil {
 			for _, name := range a.Tools.Names() {
-				fmt.Fprintln(a.UI.Out, name)
+				a.UI.ListItem(name)
 			}
 			return true, nil
 		}
@@ -241,14 +248,11 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		}
 		servers := a.ToolManager.Servers()
 		if len(servers) == 0 {
-			fmt.Fprintf(a.UI.Out, "No external tools loaded from %s.\n", a.ToolManager.Directory())
+			a.UI.Message(fmt.Sprintf("No external tools loaded from %s.", a.ToolManager.Directory()))
 			return true, nil
 		}
 		for _, server := range servers {
-			fmt.Fprintf(a.UI.Out, "%s (%s)\n", server.ID, server.Manifest)
-			for _, name := range server.Tools {
-				fmt.Fprintf(a.UI.Out, "  %s\n", name)
-			}
+			a.UI.ListItem(fmt.Sprintf("%s (%s)", server.ID, server.Manifest), server.Tools...)
 		}
 		return true, nil
 	}
@@ -281,7 +285,7 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		if a.Config.ShareCommandResults {
 			state = "enabled"
 		}
-		fmt.Fprintf(a.UI.Out, "Command result sharing is %s.\n", state)
+		a.UI.Message("Command result sharing is " + state + ".")
 		return true, nil
 	}
 	if len(args) == 1 && args[0] == "--toggle-results-sharing" {
@@ -296,7 +300,7 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		if a.Config.ShareCommandResults {
 			state = "enabled"
 		}
-		fmt.Fprintf(a.UI.Out, "Command result sharing is now %s.\n", state)
+		a.UI.Message("Command result sharing is now " + state + ".")
 		return true, nil
 	}
 	return false, nil
@@ -323,7 +327,7 @@ func (a *Application) setup(ctx context.Context) error {
 	} else {
 		a.SystemOne = nil
 	}
-	fmt.Fprintln(a.UI.Out, "CLAI configuration updated.")
+	a.UI.OK("CLAI configuration updated.")
 	a.setupCommandAlias(ctx)
 	return nil
 }

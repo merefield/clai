@@ -56,6 +56,25 @@ func contextFixture(t *testing.T) (*Application, *bytes.Buffer, string) {
 	application := &Application{Config: cfg, History: &history.Store{Path: filepath.Join(base, "history.json")}, Tools: testTools(t), Client: &fakeClient{}, Runner: &fakeRunner{}, UI: ui.New(strings.NewReader(""), out, out, true)}
 	return application, out, project
 }
+func TestInteractiveConfigIsLocalAndUsesSessionSettings(t *testing.T) {
+	a, out, _ := contextFixture(t)
+	a.Config.Set("agent_max_actions", "7")
+	a.Config.Set("system_one_key", "test-private")
+	a.Config.Set("system_one_api", "http://invalid.example")
+	a.UI = ui.New(strings.NewReader("/skills off\n/config show\n/config --help\n/config invalid\nexit\n"), out, out, false)
+	if err := a.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "7 actions per task") || !strings.Contains(got, "Invalid system_one_api") ||
+		!strings.Contains(got, "agent_max_actions") || !strings.Contains(got, "usage: clai config") ||
+		!strings.Contains(got, "Explicit selection") || !a.Config.SkillsAutoActivate ||
+		strings.Contains(got, "test-private") || len(a.Client.(*fakeClient).requests) != 0 ||
+		len(a.History.Messages) != 0 || len(a.Runner.(*fakeRunner).calls) != 0 {
+		t.Fatalf("unexpected interactive config handling: %s", got)
+	}
+}
+
 func addSkill(t *testing.T, project, name, body string) string {
 	t.Helper()
 	directory := filepath.Join(project, ".agents", "skills", name)

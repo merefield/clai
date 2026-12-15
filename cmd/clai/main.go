@@ -13,6 +13,7 @@ import (
 	"github.com/merefield/clai/internal/app"
 	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/shellintegration"
+	"github.com/merefield/clai/internal/ui"
 )
 
 func main() {
@@ -28,33 +29,15 @@ func main() {
 		if errors.Is(err, app.ErrVerification) {
 			os.Exit(1)
 		}
-		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		ui.ReportError(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func newRootCommand(ctx context.Context) *cobra.Command {
 	return &cobra.Command{
-		Use:   "clai [request...]",
-		Short: "AI-powered terminal assistant",
-		Long: `AI-powered terminal assistant. Run clai alone for an interactive session.
-
-  clai --question <question>    Ask for an answer without running commands.
-  clai --project <question>     Allow read-only project searches and share excerpts.
-  clai --execute <request>      Propose one command under your risk policy.
-  clai --agent <task>           Work through one task under your risk policy.
-  clai --agent --check '<command>' <task>
-                                Offer to verify the result once with Bash.
-  clai copy                     Copy the latest recorded command.
-
-CLAI can offer agent mode for a multi-step request in a terminal.
-Set agent_appetite=1 to start it and share task results automatically.
-Set agent_max_actions to limit each task (1 to 50, default 10).
-Command risk and project access checks still apply. You can also use
-clai agent <task> or type /agent <task> at the interactive prompt.
-
-Use --skill NAME to select a local Agent Skill. Inspect context with
-clai context show or clai skills --help without an API key.`,
+		Use:                "clai [request...]",
+		Short:              "AI-powered terminal assistant",
 		Version:            app.CurrentVersion(),
 		DisableFlagParsing: true,
 		SilenceErrors:      true,
@@ -62,7 +45,7 @@ clai context show or clai skills --help without an API key.`,
 		Args:               cobra.ArbitraryArgs,
 		RunE: func(command *cobra.Command, args []string) error {
 			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-				return command.Help()
+				return help(ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false))
 			}
 			if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
 				fmt.Fprintf(command.OutOrStdout(), "clai version %s\n", app.CurrentVersion())
@@ -82,6 +65,10 @@ clai context show or clai skills --help without an API key.`,
 			if runner.InsideCLAI() {
 				return errors.New(runner.NestedAgentError)
 			}
+			if len(args) > 0 && args[0] == "config" {
+				console := ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false)
+				return app.ConfigCommand(console, nil, args[1:])
+			}
 			application, err := app.New(ctx, os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {
 				return err
@@ -94,4 +81,30 @@ clai context show or clai skills --help without an API key.`,
 			return application.Run(ctx, args)
 		},
 	}
+}
+
+func help(console *ui.Console) error {
+	return console.Guide("CLAI · terminal assistant", "Run clai alone for an interactive session.",
+		ui.Group{Title: "Ask and run", Rows: [][2]string{
+			{"clai <request>", "Ask a question or describe a task."},
+			{"clai --question <text>", "Answer without running commands."},
+			{"clai --project <text>", "Allow read-only searches and share excerpts."},
+			{"clai --execute <text>", "Propose one command under your risk policy."},
+			{"clai --skill NAME <text>", "Use a local skill for this request."},
+			{"clai copy", "Copy the latest recorded command."},
+		}},
+		ui.Group{Title: "Agent mode", Rows: [][2]string{
+			{"clai --agent <task>", "Work through a task under your risk policy."},
+			{"clai agent <task>", "Use /agent <task> inside a session."},
+			{"clai --agent --check CMD", "Verify once with Bash. Put the task after CMD."},
+		}},
+		ui.Group{Title: "Local commands", Rows: [][2]string{
+			{"clai config show", "Inspect approvals, access and result sharing."},
+			{"clai config --help", "Explain approvals and the agent action limit."},
+			{"clai setup", "Configure a provider and command approvals."},
+			{"clai context show", "Inspect local guidance."},
+			{"clai skills --help", "Find and use local skills."},
+			{"clai --version, -v", "Show the installed version."},
+			{"clai --help, -h", "Show this guide."},
+		}})
 }

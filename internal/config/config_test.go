@@ -3,10 +3,54 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestInspectUsesLoadDefaultsWithoutCreatingFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(dir, "clai.cfg")
+	inspected, exists, err := Inspect(path)
+	if err != nil || exists {
+		t.Fatalf("inspect missing file: exists=%t, error=%v", exists, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("inspection created a configuration directory")
+	}
+	loaded, err := Load(path)
+	if err != nil || !reflect.DeepEqual(loaded, inspected) {
+		t.Fatalf("inspection differs from first-run defaults: %v", err)
+	}
+}
+
+func TestInspectPreservesExistingConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "custom.cfg")
+	const settings = "api=https://example.test\nagent_max_actions=2 \nagent_appetite=1\nfoo=bar\n"
+	if err := os.WriteFile(path, []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, exists, err := Inspect(path)
+	if err != nil || !exists || cfg.Model != "gpt-4.1" || cfg.AgentMaxActions != 2 || cfg.AgentAppetite != 1 {
+		t.Fatalf("incorrect settings: exists=%t, error=%v", exists, err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("inspection changed file metadata: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != settings {
+		t.Fatalf("inspection changed the config: %v", err)
+	}
+	if _, _, err := Inspect(dir); err == nil {
+		t.Fatal("directory treated as a configuration file")
+	}
+}
 
 func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".config", "clai.cfg")

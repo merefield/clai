@@ -96,19 +96,14 @@ func (a *Application) runAgentCheck(ctx context.Context, query string, check *ag
 // Report once at the request boundary so early stops, including declining
 // initial consent, cannot look like a passing check to the caller.
 func (c *agentCheck) report(console *ui.Console, err error) error {
-	switch r := c.result; {
-	case r == nil:
+	if c.result == nil {
 		console.Info("Verification · Not run")
-	case err != nil || r.Interrupted || r.ExitCode < 0:
+	} else if err != nil {
 		// With a result the only returned error is context cancellation.
 		console.Error("Verification · Interrupted")
-	case r.StartError != nil:
-		console.Error("Verification · Could not start — " + r.StartError.Error())
-	case r.RunError != nil:
-		console.Error("Verification · Could not complete — " + r.RunError.Error())
-	case r.ExitCode != 0:
-		console.Error(fmt.Sprintf("Verification · Failed (exit %d)", r.ExitCode))
-	default:
+	} else if failure := commandFailure(*c.result); failure != "" {
+		console.Error("Verification · " + failure)
+	} else {
 		console.OK("Verification · Passed (exit 0)")
 		return nil
 	}

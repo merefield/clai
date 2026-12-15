@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"regexp"
 	"strings"
 
 	"charm.land/glamour/v2"
@@ -20,7 +21,7 @@ func (c *Console) Answer(title, text string) {
 		c.section(safeTerminalText(text))
 		return
 	}
-	prose := c.prose(text, width)
+	prose := c.prose(text, width-2)
 	// A direct answer may already have a Markdown title. Keep the explicit
 	// labels on summaries and interpretations that follow command output.
 	if title == "Answer" && c.Markdown && strings.HasPrefix(strings.TrimSpace(text), "#") &&
@@ -28,7 +29,8 @@ func (c *Console) Answer(title, text string) {
 		c.section(prose)
 		return
 	}
-	c.section(accent(answerColor).Bold().Styled("◆ "+safeTerminalText(title)) + "\n" + prose)
+	heading := accent(answerColor).Bold().Styled(hanging("◆ ", safeTerminalText(title), width))
+	c.section(heading + "\n" + indentLines(ansi.Wrap(prose, width-2, " "), 2))
 }
 
 func (c *Console) explanation(text string, width int) string {
@@ -67,7 +69,29 @@ func (c *Console) prose(text string, width int) string {
 	if err != nil || strings.TrimSpace(ansi.Strip(rendered)) == "" {
 		return prose
 	}
-	return strings.Trim(safeMarkdownOutput(rendered), "\n")
+	return formatMarkdownLines(safeMarkdownOutput(rendered), width)
+}
+
+var listMarker = regexp.MustCompile(`^(?:[0-9]{1,9}\. |[•☐☑] )`)
+
+func formatMarkdownLines(rendered string, width int) string {
+	// Glamour pads each row and wraps a list as a single block. Align
+	// continuations under the item's text. Leave indented code alone.
+	lines := strings.Split(rendered, "\n")
+	indent := 0
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+		plain := ansi.Strip(lines[i])
+		switch {
+		case plain == "" || strings.HasPrefix(plain, " "):
+			indent = 0
+		case listMarker.MatchString(plain):
+			indent = ansi.StringWidth(listMarker.FindString(plain))
+		case indent > 0 && width-indent >= 8:
+			lines[i] = hanging(strings.Repeat(" ", indent), lines[i], width)
+		}
+	}
+	return strings.Trim(strings.Join(lines, "\n"), "\n")
 }
 
 func markdownStyle(colors bool) glamouransi.StyleConfig {
