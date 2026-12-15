@@ -64,16 +64,8 @@ func New(_ context.Context, in io.Reader, out, errOut io.Writer) (*Application, 
 	}
 	console := ui.New(in, out, errOut, cfg.HighContrast)
 	console.Markdown = cfg.Markdown
-	var decisions systemone.Client
-	// First-run setup supplies the main key and endpoint before any request.
-	if cfg.Key != "" || cfg.DecisionProvider != "openai" {
-		decisions, err = newDecisionClient(cfg, nil)
-		if err != nil {
-			return nil, err
-		}
-	}
 	inputFile, _ := in.(*os.File)
-	return &Application{Config: cfg, History: historyStore, Tools: toolManager.Registry(), Client: provider.New(cfg, nil), SystemOne: decisions, Runner: runner.Bash{Stdin: inputFile, Stdout: out, Stderr: errOut}, UI: console, ToolManager: toolManager}, nil
+	return &Application{Config: cfg, History: historyStore, Tools: toolManager.Registry(), Client: provider.New(cfg, nil), Runner: runner.Bash{Stdin: inputFile, Stdout: out, Stderr: errOut}, UI: console, ToolManager: toolManager}, nil
 }
 
 func (a *Application) Close() error {
@@ -356,6 +348,15 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 }
 
 func (a *Application) processRequest(ctx context.Context, query string, opts requestOptions) error {
+	// Leave setup and local commands usable with incomplete credentials.
+	// Validate before routing, including for explicit modes that skip routing.
+	if a.SystemOne == nil {
+		decisions, err := newDecisionClient(a.Config, nil)
+		if err != nil {
+			return err
+		}
+		a.SystemOne = decisions
+	}
 	requestedKind := opts.kind
 	explicitProject := requestedKind == "project"
 	if explicitProject {

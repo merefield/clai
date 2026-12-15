@@ -254,7 +254,7 @@ clai find the documented build command, run it and verify the binary
 
 The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. By default, if CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. CLAI discards any command included in the routing decision.
 
-The decision happens before the first tool call for each ordinary request. An optional [decision provider](#intent-routing-and-risk-auditing) can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
+CLAI decides whether to offer agent mode before the first tool call for each ordinary request. By default, the main model can offer it in its first reply without an extra API call. If you enable a [decision provider](#intent-routing-and-risk-auditing), it makes that choice in a separate routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
 
 Use **`clai --agent`** to select the mode directly, including when the model missed a multi-step task.
 
@@ -757,7 +757,7 @@ decision_provider=openai
 openai_decisions_key=sk-...
 ```
 
-CLAI only reuses the main key on the official OpenAI HTTPS origin. It never uses `system_one_key` for OpenAI Decisions. A missing required key stops the request.
+CLAI only reuses the main key on the official OpenAI HTTPS origin. It never uses `system_one_key` for OpenAI Decisions. A missing required key blocks model requests. You can still inspect the settings with `clai config show` or use `clai setup` to change your main provider.
 
 Existing System One configurations keep working without edits. To switch back to **TypeSafe Jev**, use the following settings.
 

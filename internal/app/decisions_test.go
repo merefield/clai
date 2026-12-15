@@ -99,21 +99,27 @@ func TestOpenAIDecisionsNeverBorrowOtherCredentials(t *testing.T) {
 	}
 }
 
-func TestDecisionsConfiguredBySetupAndStartup(t *testing.T) {
-	a, _, dir := contextFixture(t)
+func decisionsStartupFixture(t *testing.T, key, api string) *bytes.Buffer {
+	t.Helper()
+	a, out, dir := contextFixture(t)
 	t.Setenv("CLAI_CONFIG", a.Config.Path)
 	t.Setenv("CLAI_HISTORY", filepath.Join(dir, "history.json"))
 	t.Setenv("CLAI_TOOLS_DIR", filepath.Join(dir, "tools"))
-	a.Config.Set("key", "")
+	a.Config.Set("key", key)
+	a.Config.Set("api", api)
 	a.Config.Set("decision_provider", "openai")
 	a.Config.Set("system_one_key", "unrelated")
 	a.Config.Set("system_one_api", "http://inactive.invalid")
 	if err := a.Config.Save(); err != nil {
 		t.Fatal(err)
 	}
-	var output bytes.Buffer
+	return out
+}
+
+func TestDecisionsConfiguredBySetupAndStartup(t *testing.T) {
+	output := decisionsStartupFixture(t, "", "https://api.openai.com/v1/chat/completions")
 	for _, key := range []string{"first-key", "updated-key", ""} {
-		app, err := New(t.Context(), strings.NewReader(key+"\n\n\n\n\n"), &output, &output)
+		app, err := New(t.Context(), strings.NewReader(key+"\n\n\n\n\n"), output, output)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,6 +129,10 @@ func TestDecisionsConfiguredBySetupAndStartup(t *testing.T) {
 			}
 		} else {
 			key = "updated-key"
+			app.Client = &fakeClient{responses: []provider.Response{summary()}}
+			if err := app.Run(t.Context(), []string{"--question", "explain pwd"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		c, ok := app.SystemOne.(*systemone.HTTPClient)
 		if !ok || c.Key != key || c.API != systemone.OpenAIEndpoint || app.Config.OpenAIDecisionsKey != "" || strings.Contains(output.String(), key) {
@@ -131,6 +141,33 @@ func TestDecisionsConfiguredBySetupAndStartup(t *testing.T) {
 		if err := app.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestIncompleteDecisionsConfigAllowsSetupButBlocksRequests(t *testing.T) {
+	out := decisionsStartupFixture(t, "local-key", "http://localhost:11434/api/chat")
+	input := strings.NewReader("updated-key\nhttps://api.openai.com/v1/responses\n\n\n\n")
+	app, err := New(t.Context(), input, out, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	main := &fakeClient{}
+	app.Client = main
+	for _, args := range [][]string{{"list files"}, {"--execute", "list files"}} {
+		if err := app.Run(t.Context(), args); err == nil || !strings.Contains(err.Error(), "openai_decisions_key") {
+			t.Fatalf("incomplete credentials should block %v, got %v", args, err)
+		}
+	}
+	if len(main.requests) != 0 || len(app.History.Messages) != 0 {
+		t.Fatal("used an unaudited workflow")
+	}
+	if err := app.Run(t.Context(), []string{"setup"}); err != nil {
+		t.Fatal(err)
+	}
+	client, ok := app.SystemOne.(*systemone.HTTPClient)
+	if !ok || client.Key != "updated-key" || client.API != systemone.OpenAIEndpoint {
+		t.Fatal("setup did not restore Decisions with the new OpenAI key")
 	}
 }
 
@@ -195,7 +232,11 @@ func TestDecisionsControlRoutingAndApproval(t *testing.T) {
 			calls := useDecisions(t, a, execute, tc.audit)
 			err := a.Run(t.Context(), []string{"where am I?"})
 			got := a.Runner.(*fakeRunner).calls
-			if (err != nil) != tc.blocked || !slices.Equal(*calls, []string{"intent", "pwd"}) || (len(got) == 1) != tc.run || strings.Contains(out.String(), "execute command?") != (!tc.run && !tc.blocked) {
+			var want []string
+			if tc.run {
+				want = []string{"pwd"}
+			}
+			if (err != nil) != tc.blocked || !slices.Equal(*calls, []string{"intent", "pwd"}) || !slices.Equal(got, want) || strings.Contains(out.String(), "execute command?") != (!tc.run && !tc.blocked) {
 				t.Fatalf("result: %v, calls %v, ran %v, output %s", err, *calls, got, out)
 			}
 		})
