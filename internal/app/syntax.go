@@ -8,8 +8,17 @@ import (
 	"github.com/merefield/clai/internal/model"
 )
 
+func (a *Application) checkProposalSyntax(ctx context.Context, command string) (string, error) {
+	// A pseudo-call in cmd must not become a request to turn project access
+	// into a shell command during syntax repair.
+	if r := a.requestContext; r != nil && (r.agent != nil || r.project != nil) && namesProjectTool(command) {
+		return "", errProjectToolCommand
+	}
+	return a.Runner.CheckSyntax(ctx, command)
+}
+
 func (a *Application) checkGeneratedCommand(ctx context.Context, kind, template string, reply *model.Reply) error {
-	diagnostic, err := a.Runner.CheckSyntax(ctx, reply.Command)
+	diagnostic, err := a.checkProposalSyntax(ctx, reply.Command)
 	if err != nil {
 		return fmt.Errorf("check Bash syntax: %w", err)
 	}
@@ -45,7 +54,7 @@ func (a *Application) checkGeneratedCommand(ctx context.Context, kind, template 
 	if HasPlaceholders(repaired.Command) || HasPlaceholders(repaired.Info) {
 		return fmt.Errorf("the syntax repair has unresolved placeholders")
 	}
-	diagnostic, err = a.Runner.CheckSyntax(ctx, repaired.Command)
+	diagnostic, err = a.checkProposalSyntax(ctx, repaired.Command)
 	if err != nil {
 		return fmt.Errorf("check repaired command syntax: %w", err)
 	}

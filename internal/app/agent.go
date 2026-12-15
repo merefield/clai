@@ -20,6 +20,7 @@ const maxAgentActions = 10
 
 var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sharing and command approvals")
 var errAgentRepairLimit = errors.New("the last proposed command failed its syntax check and could not run because there was no action left for a repair")
+var errProjectToolCommand = errors.New("project file tools cannot be run as Bash commands")
 
 // Every native tool call and every Bash proposal costs one action. The final
 // summary has neither tools nor an execution path, even for a malformed reply.
@@ -286,8 +287,13 @@ func (t *agentTask) reserveReads(calls []model.ToolCall) error {
 }
 
 func namesProjectTool(command string) bool {
-	fields := strings.Fields(command)
-	return len(fields) > 0 && projectfiles.Reserved(fields[0])
+	// Some models put read_file("path") or read_file{...} in cmd. Treat
+	// these like a bare tool name. Only native tool calls can request reads.
+	name := strings.TrimSpace(command)
+	if end := strings.IndexAny(name, " \t\r\n({[:;|&<>"); end >= 0 {
+		name = name[:end]
+	}
+	return projectfiles.Reserved(name)
 }
 
 func checkAgentCommand(command string) error {
@@ -302,7 +308,7 @@ func checkAgentCommand(command string) error {
 		return errors.New("agent command is empty or contains unresolved placeholders")
 	}
 	if namesProjectTool(command) {
-		return errors.New("project file tools cannot be run as Bash commands")
+		return errProjectToolCommand
 	}
 	if invokesCLAI(command) {
 		return errors.New(runner.NestedAgentError)

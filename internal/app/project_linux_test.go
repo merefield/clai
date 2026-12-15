@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +56,31 @@ func TestIncompleteFirstReadCannotRequestProjectAccess(t *testing.T) {
 	a.Client = client
 	if err := a.Run(t.Context(), []string{projectQuestion}); err == nil || len(client.requests) != 1 || strings.Contains(out.String(), "allow read-only") {
 		t.Fatalf("partial reply initiated a read: %v / %d / %s", err, len(client.requests), out)
+	}
+}
+
+func TestProjectToolSyntaxCannotBecomeAShellProposal(t *testing.T) {
+	read := step(`read_file("README.md")`, model.RiskNone)
+	for _, replies := range [][]provider.Response{{read}, {step("if true", model.RiskNone), read}} {
+		a, out, _ := contextFixture(t)
+		useTestTerminal(t, a, out)
+		a.Config.Set("risk_appetite", "2")
+		client := &fakeClient{tools: true, responses: replies}
+		a.Client = client
+		r := a.Runner.(*fakeRunner)
+		r.check = func(command string) (string, error) {
+			if command != "if true" {
+				t.Fatalf("unexpected command reached the Bash parser: %s", command)
+			}
+			return "unexpected EOF", nil
+		}
+		err := a.Run(t.Context(), []string{projectQuestion})
+		if !errors.Is(err, errProjectToolCommand) || len(client.requests) != len(replies) || len(r.calls) != 0 {
+			t.Fatalf("invalid file request: %v, calls=%v, output=%s", err, r.calls, out)
+		}
+		if len(replies) == 2 && strings.Contains(client.requests[1].Messages[0].ContentText(), "call read_file") {
+			t.Fatal("shell repair advertised unavailable file tools")
+		}
 	}
 }
 

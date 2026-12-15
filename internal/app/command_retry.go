@@ -30,7 +30,7 @@ func (a *Application) retryMissingCommand(ctx context.Context, kind string) (mod
 }
 
 func (a *Application) requestCommandRetry(ctx context.Context, kind, feedback string) (model.Reply, error) {
-	messages := append(a.messages(kind, false), model.TextMessage("user", feedback))
+	messages := append(a.messages(kind, provider.Request{}), model.TextMessage("user", feedback))
 	response, err := a.Client.Complete(ctx, provider.Request{Messages: messages})
 	if err != nil {
 		return model.Reply{}, err

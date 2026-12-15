@@ -509,7 +509,7 @@ func TestAgentHandlesOneCompleteJSONFence(t *testing.T) {
 }
 
 func TestAgentCanRecoverOneMissedReadWithoutRunningToolNames(t *testing.T) {
-	for _, command := range []string{"", "read_file README.md"} {
+	for _, command := range []string{"", "read_file README.md", `read_file("README.md")`, `read_file{path:"README.md"}`} {
 		a, c, r, out := agentFixture(t, "", step(command, model.RiskNone),
 			provider.Response{ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
 			step("make check", model.RiskNone), summary())
@@ -531,13 +531,17 @@ func TestAgentCanRecoverOneMissedReadWithoutRunningToolNames(t *testing.T) {
 }
 
 func TestAgentStopsAfterOneMissedReadRetry(t *testing.T) {
-	for _, cmd := range []string{"", "read_file README.md"} {
+	for _, cmd := range []string{"", "read_file README.md", `search_files("start")`} {
 		a, c, r, _ := agentFixture(t, "", step(cmd, model.RiskNone), step(cmd, model.RiskNone))
 		c.tools = true
 		if err := a.prepareProject("agent", true); err != nil {
 			t.Fatal(err)
 		}
 		defer a.requestContext.Close()
+		r.check = func(command string) (string, error) {
+			t.Fatalf("file tool reached Bash syntax checking: %s", command)
+			return "", nil
+		}
 		err := runTask(t, a)
 		if (cmd == "") != (err == nil) || len(c.requests) != 2 || len(r.calls) != 0 {
 			t.Fatalf("unexpected additional actions: %v / %v", err, r.calls)
@@ -545,8 +549,35 @@ func TestAgentStopsAfterOneMissedReadRetry(t *testing.T) {
 	}
 }
 
+func TestAgentRepairDoesNotOfferFileTools(t *testing.T) {
+	a, c, r, _ := agentFixture(t, "", step("if true", model.RiskNone), step("make check", model.RiskNone), summary())
+	c.tools = true
+	if err := a.prepareProject("agent", true); err != nil {
+		t.Fatal(err)
+	}
+	defer a.requestContext.Close()
+	r.check = func(command string) (string, error) {
+		if command == "if true" {
+			return "unexpected EOF", nil
+		}
+		return "", nil
+	}
+	if err := runTask(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.requests) != 3 || len(c.requests[0].Tools) != 3 || len(c.requests[1].Tools) != 0 || len(c.requests[2].Tools) != 3 {
+		t.Fatalf("unexpected tool availability during repair: %+v", c.requests)
+	}
+	for i, req := range c.requests {
+		if strings.Contains(req.Messages[0].ContentText(), "call read_file") != (i != 1) {
+			t.Errorf("file tool instructions disagree with available tools on request %d", i)
+		}
+	}
+}
+
 func TestAgentRejectsMalformedResponsesAndExternalTools(t *testing.T) {
 	for i, response := range []provider.Response{
+		{Text: `read_file{path:<|"|>README.md<|"|>}`},
 		{Text: `{"info":"Build verified"}`},
 		{Text: `{"cmd":null,"info":"Done","risk":"none","variables":[]}`},
 		{Text: `{"cmd":"","info":"Done","variables":[]}`},

@@ -108,7 +108,7 @@ func TestTruncatedProjectSummaryRetriesOnceWithoutActions(t *testing.T) {
 			if tc.requests == 3 {
 				last := client.requests[2]
 				text := requestText(last)
-				if last.AllowAgentOffer || len(last.Tools) > 0 || last.PreviousResponseID != "" ||
+				if last.AllowAgentOffer || len(last.Tools) > 0 || last.PreviousResponseID != "" || strings.Contains(last.Messages[0].ContentText(), "call read_file") ||
 					!strings.Contains(text, "project-only-evidence") || !strings.Contains(text, "output limit") || strings.Contains(text, "incomplete-fragment") {
 					t.Fatalf("unsafe summary retry: %+v", last)
 				}
@@ -154,7 +154,7 @@ func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
 					if ok, err = a.runToolRound(t.Context(), []model.ToolCall{call}); !ok || err != nil {
 						t.Fatalf("second call in same turn: %v", err)
 					}
-					if !strings.Contains(requestText(provider.Request{Messages: a.messages("question", false)}), "file-data") {
+					if !strings.Contains(requestText(provider.Request{Messages: a.messages("question", provider.Request{})}), "file-data") {
 						t.Fatal("missing authorized read")
 					}
 				} else if len(a.requestContext.observations.Messages) > 0 {
