@@ -170,6 +170,22 @@ func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
 	}
 }
 
+func TestOpenAI62ProjectQuestionRecommendsResponses(t *testing.T) {
+	a, _, _ := contextFixture(t)
+	a.Config.Set("model", "gpt-6.2-sol")
+	a.Client = provider.New(a.Config, nil)
+	if err := a.prepareProject("question", true); err == nil || !strings.Contains(err.Error(), "api=https://api.openai.com/v1/responses") {
+		t.Fatalf("missing endpoint guidance: %v", err)
+	}
+	a.Config.Set("api", "https://api.openai.com/v1/responses")
+	a.Client = provider.New(a.Config, nil)
+	a.requestContext = &requestContext{}
+	defer a.requestContext.Close()
+	if err := a.prepareProject("question", true); err != nil || len(a.toolDefinitions()) != 3 {
+		t.Fatalf("project tools on Responses: %v", err)
+	}
+}
+
 func TestProjectOptionAndUnavailableTools(t *testing.T) {
 	for _, args := range [][]string{{"--project"}, {"--execute", "--project", "read"}, {"--project", "--execute", "read"}} {
 		if err := (&Application{}).Run(t.Context(), args); err == nil {
@@ -177,6 +193,7 @@ func TestProjectOptionAndUnavailableTools(t *testing.T) {
 		}
 	}
 	a, out, root := contextFixture(t)
+	a.Config.Set("api", "https://provider.test/v1/chat/completions")
 	contextFile(t, filepath.Join(root, "README.md"), "private")
 	a.Client = &fakeClient{}
 	if err := a.Run(t.Context(), []string{"--project", projectQuestion}); err == nil || !strings.Contains(err.Error(), "provider") {

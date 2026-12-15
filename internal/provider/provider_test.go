@@ -5,12 +5,149 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/merefield/clai/internal/config"
 	"github.com/merefield/clai/internal/model"
 )
+
+func TestOptionalTemperatureAcrossProviders(t *testing.T) {
+	for _, api := range []struct {
+		endpoint string
+		nested   string
+	}{
+		{"https://api.openai.com/v1/chat/completions", ""},
+		{"https://api.openai.com/v1/responses", ""},
+		{"https://compatible.test/v1/chat/completions", ""},
+		{"https://compatible.test/v1/responses", ""},
+		{"http://localhost:11434/api/chat", "options"},
+		{"https://api.anthropic.com/v1/messages", ""},
+		{"https://generativelanguage.googleapis.com/v1beta", "generationConfig"},
+	} {
+		t.Run(api.endpoint, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "clai.cfg")
+			if err := os.WriteFile(path, []byte("api="+api.endpoint+"\nmodel=gpt-4.1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := New(cfg, nil)
+			for _, tc := range []struct{ setting, want string }{
+				{"missing", ""}, {"0.1", "0.1"}, {"", ""}, {"0", "0"}, {" \t ", ""}, {"1", "1"},
+			} {
+				if tc.setting != "missing" {
+					cfg.Set("temp", tc.setting)
+				}
+				payload, _, _, err := client.build(Request{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				params := payload
+				if api.nested != "" {
+					if _, ok := payload["temperature"]; ok {
+						t.Fatal("temperature unexpectedly at top level")
+					}
+					params = payload[api.nested].(map[string]any)
+				}
+				value, exists := params["temperature"]
+				if tc.want == "" && !exists {
+					continue
+				}
+				raw, err := json.Marshal(value)
+				if err != nil || string(raw) != tc.want {
+					t.Errorf("temp=%q sent %s, want %q (%v)", tc.setting, raw, tc.want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOpenAI62SamplingAndTools(t *testing.T) {
+	for _, name := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.2-sol-2026-12-01"} {
+		for _, endpoint := range []string{"chat/completions", "responses"} {
+			t.Run(name+"/"+endpoint, func(t *testing.T) {
+				cfg, err := config.Load(filepath.Join(t.TempDir(), "clai.cfg"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg.Set("api", "https://api.openai.com/v1/"+endpoint)
+				cfg.Set("model", name)
+				cfg.Set("temp", "0.1") // Existing CLAI configuration.
+				client := New(cfg, nil)
+				request := Request{
+					Messages: []model.Message{model.TextMessage("user", "hello")},
+					Tools:    []model.ToolDefinition{{"type": "function", "function": map[string]any{"name": "read_file"}}},
+				}
+				for _, tc := range []struct{ effort, want string }{
+					{"", ""}, {"none", "low"}, {"minimal", "low"}, {"medium", "medium"},
+				} {
+					cfg.Set("reasoning", tc.effort)
+					payload, url, _, err := client.build(request)
+					if err != nil || url != cfg.API || payload["model"] != name {
+						t.Fatalf("model or endpoint changed: %s %v %v", url, payload["model"], err)
+					}
+					if _, ok := payload["temperature"]; ok {
+						t.Fatal("sent unsupported temperature")
+					}
+					responses := endpoint == "responses"
+					_, tools := payload["tools"]
+					_, choice := payload["tool_choice"]
+					if client.SupportsTools() != responses || tools != responses || choice != responses {
+						t.Fatalf("unexpected tools for %s: %v", endpoint, payload)
+					}
+					reasoning, _ := payload["reasoning"].(map[string]any)
+					effort := payload["reasoning_effort"]
+					if responses {
+						effort = reasoning["effort"]
+					}
+					if (tc.want == "" && effort != nil) || (tc.want != "" && effort != tc.want) {
+						t.Errorf("reasoning=%q: got %v, want %q", tc.effort, effort, tc.want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestOpenAI62ChatDoesNotReplayToolMessagesAfterModelSwitch(t *testing.T) {
+	cfg := &config.Config{API: "https://api.openai.com/v1/chat/completions", Model: "gpt-6.2-sol"}
+	messages := []model.Message{
+		model.TextMessage("system", "policy"),
+		model.TextMessage("user", "previous question"),
+		{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "previous"}}},
+		model.TextMessage("tool", "previous result"),
+		model.TextMessage("assistant", "previous answer"),
+		model.TextMessage("user", "hello"),
+	}
+	payload := New(cfg, nil).openAIPayload(Request{Messages: messages})
+	sent := payload["messages"].([]model.Message)
+	if len(sent) != 4 || sent[0].Role != "system" || sent[2].ContentText() != "previous answer" || sent[3].ContentText() != "hello" {
+		t.Fatalf("unexpected chat history: %v", sent)
+	}
+	if len(messages[2].ToolCalls) != 1 || messages[3].Role != "tool" {
+		t.Fatal("filtering changed the saved conversation")
+	}
+}
+
+func TestOpenAI62RestrictionsAreScopedToTheProviderAndModel(t *testing.T) {
+	for _, cfg := range []*config.Config{
+		{API: "https://compatible.test/v1/chat/completions", Model: "gpt-6.2-sol"},
+		{API: "https://api.openai.com/v1/chat/completions", Model: "gpt-6.2-solstice"},
+	} {
+		cfg.Temperature = new(0.25)
+		cfg.Reasoning = "none"
+		client := New(cfg, nil)
+		payload := client.openAIPayload(Request{})
+		if !client.SupportsTools() || payload["temperature"] != 0.25 || payload["reasoning_effort"] == "low" {
+			t.Fatalf("applied GPT-6.2 restrictions to %s on %s", cfg.Model, cfg.API)
+		}
+	}
+}
 
 func TestAgentOfferIsOnlyInTheFirstOrdinaryRequestSchema(t *testing.T) {
 	for _, offer := range []bool{true, false} {
@@ -38,7 +175,7 @@ func TestAgentOfferIsOnlyInTheFirstOrdinaryRequestSchema(t *testing.T) {
 }
 
 func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: new(0.1)}
 	client := New(cfg, nil)
 	payload := client.openAIPayload(Request{Messages: []model.Message{model.TextMessage("user", "hello")}, Tools: []model.ToolDefinition{{"type": "function"}}})
 	if payload["reasoning_effort"] != "none" || payload["temperature"] != 0.1 {
@@ -60,7 +197,7 @@ func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 }
 
 func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Reasoning: "low", Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Reasoning: "low", Tokens: 500, Temperature: new(0.1)}
 	client := &HTTPClient{config: cfg, kind: OpenAI}
 	payload := client.openAIPayload(Request{
 		Messages: []model.Message{
@@ -109,7 +246,7 @@ func TestResponsesPayloadUsesNativeInputStructuredOutputReasoningAndTools(t *tes
 }
 
 func TestResponsesPayloadKeepsSamplingAndOmitsReasoningForNonReasoningModels(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-4.1", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-4.1", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: new(0.1)}
 	client := &HTTPClient{config: cfg, kind: OpenAI}
 	payload := client.openAIPayload(Request{Messages: []model.Message{model.TextMessage("user", "hello")}})
 	if payload["temperature"].(float64) != 0.1 {
@@ -121,7 +258,7 @@ func TestResponsesPayloadKeepsSamplingAndOmitsReasoningForNonReasoningModels(t *
 }
 
 func TestResponsesPayloadUsesPreviousResponseIDForToolContinuation(t *testing.T) {
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: 0.1}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "secret", JSONMode: true, Reasoning: "medium", Tokens: 500, Temperature: new(0.1)}
 	client := &HTTPClient{config: cfg, kind: OpenAI}
 	olderTool := model.TextMessage("tool", "old")
 	olderTool.ToolCallID = "call_old"
@@ -163,7 +300,7 @@ func TestCompleteOpenAIResponsesParsesMessagesAndToolCalls(t *testing.T) {
 		body := `{"id":"resp_123","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"partial "},{"type":"output_text","text":"answer"}]},{"type":"function_call","call_id":"call_abc","name":"wiki__lookup","arguments":"{\"query\":\"Ada\"}"}]}`
 		return jsonResponse(body), nil
 	})}
-	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "test-key", Tokens: 42, Temperature: 0.2}
+	cfg := &config.Config{API: "https://api.openai.com/v1/responses", Model: "gpt-5.2", Key: "test-key", Tokens: 42, Temperature: new(0.2)}
 	client := New(cfg, httpClient)
 	response, err := client.Complete(context.Background(), Request{Messages: []model.Message{model.TextMessage("user", "hello")}})
 	if err != nil {
@@ -238,7 +375,7 @@ func TestCompleteGenericOpenAICompatible(t *testing.T) {
 		body := `{"choices":[{"message":{"content":"{\"cmd\":\"\",\"info\":\"ok\",\"risk\":\"none\",\"variables\":[]}"},"finish_reason":"stop"}]}`
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
-	cfg := &config.Config{API: "http://generic.invalid/v1/chat/completions", Model: "test", Key: "test-key", Tokens: 42, Temperature: 0.2}
+	cfg := &config.Config{API: "http://generic.invalid/v1/chat/completions", Model: "test", Key: "test-key", Tokens: 42, Temperature: new(0.2)}
 	client := New(cfg, httpClient)
 	response, err := client.Complete(context.Background(), Request{Messages: []model.Message{model.TextMessage("user", "hello")}})
 	if err != nil {
@@ -291,7 +428,7 @@ func TestCompleteAnthropicBuildsAndParsesNativeMessages(t *testing.T) {
 		body := `{"content":[{"type":"text","text":"first "},{"type":"text","text":"second"}],"stop_reason":"end_turn"}`
 		return jsonResponse(body), nil
 	})}
-	cfg := &config.Config{API: "https://api.anthropic.com/v1/messages", Model: "claude-test", Key: "anthropic-key", JSONMode: true, Tokens: 321, Temperature: 0.3}
+	cfg := &config.Config{API: "https://api.anthropic.com/v1/messages", Model: "claude-test", Key: "anthropic-key", JSONMode: true, Tokens: 321, Temperature: new(0.3)}
 	client := New(cfg, httpClient)
 	response, err := client.Complete(context.Background(), Request{Messages: []model.Message{
 		model.TextMessage("system", "system one"),
@@ -333,7 +470,7 @@ func TestCompleteGeminiBuildsAndParsesNativeContent(t *testing.T) {
 		body := `{"candidates":[{"content":{"parts":[{"text":"gemini "},{"text":"answer"}]},"finishReason":"STOP"}]}`
 		return jsonResponse(body), nil
 	})}
-	cfg := &config.Config{API: "https://generativelanguage.googleapis.com/v1beta", Model: "gemini-new", Key: "gemini-key", JSONMode: true, Tokens: 222, Temperature: 0.4}
+	cfg := &config.Config{API: "https://generativelanguage.googleapis.com/v1beta", Model: "gemini-new", Key: "gemini-key", JSONMode: true, Tokens: 222, Temperature: new(0.4)}
 	client := New(cfg, httpClient)
 	response, err := client.Complete(context.Background(), Request{Messages: []model.Message{
 		model.TextMessage("system", "follow policy"),
@@ -368,7 +505,7 @@ func TestCompleteOllamaUsesNativeOptionsAndParsesToolCalls(t *testing.T) {
 		body := `{"message":{"content":{"cmd":"","info":"ok","risk":"none","variables":[]},"tool_calls":[{"function":{"name":"wiki__lookup","arguments":{"query":"Ada Lovelace"}}}]},"done_reason":"stop"}`
 		return jsonResponse(body), nil
 	})}
-	cfg := &config.Config{API: "http://localhost:11434/api/chat", Model: "qwen-test", Key: "unused", JSONMode: true, Reasoning: "high", Tokens: 111, Temperature: 0.5}
+	cfg := &config.Config{API: "http://localhost:11434/api/chat", Model: "qwen-test", Key: "unused", JSONMode: true, Reasoning: "high", Tokens: 111, Temperature: new(0.5)}
 	client := New(cfg, httpClient)
 	response, err := client.Complete(context.Background(), Request{
 		Messages: []model.Message{model.TextMessage("user", "look up Ada")},

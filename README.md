@@ -151,11 +151,14 @@ The defaults are:
 ```ini
 api=https://api.openai.com/v1/chat/completions
 model=gpt-6-luna
+temp=
 risk_appetite=0
 use_tools=false
 ```
 
-GPT-6 Luna defaults to `none` reasoning on Chat Completions so tool calls work. If your OpenAI config still specifies `gpt-4.1`, use `clai setup` to change the model; saved settings are not rewritten on upgrade. If you keep Chat Completions with tools enabled, clear any saved `reasoning` value or set `reasoning=none` in your config. To use Luna tools with higher reasoning effort, switch to the OpenAI Responses endpoint.
+For GPT-6 Luna tools on Chat Completions, leave `reasoning=` blank or set `reasoning=none`. CLAI defaults to `none` for that combination. To use Luna tools with higher reasoning effort, switch to the OpenAI Responses endpoint.
+
+Upgrades preserve existing settings. Use `clai setup` to change the model or endpoint. When switching models, check [temperature](#optional-temperature) and the [GPT-6.2 Sol and Astra settings](#gpt-62-sol-and-astra).
 
 Configuration is stored in `~/.config/clai.cfg`. See [Privacy and risk](#privacy-and-risk) before enabling automatic execution, sharing output or working with a sensitive project.
 
@@ -586,7 +589,7 @@ CLAI selects its native adapter from the configured `api` URL:
 
 | Provider | Typical endpoint | Authentication and behavior |
 | --- | --- | --- |
-| OpenAI Chat Completions | `https://api.openai.com/v1/chat/completions` | Bearer token; supports native JSON Schema and local tool calls. |
+| OpenAI Chat Completions | `https://api.openai.com/v1/chat/completions` | Bearer token. Supports native JSON Schema and local tool calls on compatible models. Sol and Astra require Responses for tools. |
 | OpenAI Responses | `https://api.openai.com/v1/responses` | Bearer token; supports native JSON Schema, reasoning effort, and local tool calls through the Responses API. |
 | OpenAI-compatible | Provider-specific Chat Completions URL | Bearer token; uses the OpenAI-compatible message and tool format. |
 | Ollama | `http://localhost:11434/api/chat` | Uses the configured model, disables streaming, and supports Ollama tool-call responses. Keep `key` non-empty even if the service ignores it. |
@@ -604,9 +607,44 @@ When `json_mode=true`, CLAI requests provider-enforced structured JSON:
 - Anthropic uses structured output configuration.
 - Gemini uses a JSON response schema.
 
-For OpenAI Responses, `reasoning` is sent as `reasoning.effort` only for known reasoning-model families; CLAI also omits `temperature` for those reasoning models because they do not accept sampling parameters. For OpenAI Chat Completions, `reasoning` is sent as `reasoning_effort` only for known reasoning-model families; generic compatible completion endpoints receive the configured value directly. For Ollama, any non-empty `reasoning` value enables `think: true` and also requests JSON output.
+For recognised OpenAI reasoning models, CLAI sends `reasoning` as `reasoning.effort` on Responses and `reasoning_effort` on Chat Completions. Generic compatible completion endpoints receive the configured value directly. For Ollama, any non-empty `reasoning` value enables `think: true` and also requests JSON output.
 
-Example OpenAI Responses configuration:
+### Optional temperature
+
+If a model reports `Unsupported value: 'temperature'`, clear the value in `~/.config/clai.cfg` and start CLAI again. Keep the line as a reminder or remove it entirely.
+
+```ini
+temp=
+```
+
+| Setting | What CLAI sends |
+| --- | --- |
+| `temp=` or no `temp` line | Omits `temperature` so the provider chooses its default. New configs use this setting. |
+| `temp=0` | Sends the number `0` on models that support temperature. |
+| `temp=0.1` | Requests the previous CLAI default on models that support it. Existing values are preserved on upgrade. |
+
+This applies across all providers. CLAI also omits temperature for known reasoning models on OpenAI Responses and for GPT-6 Luna on Chat Completions when reasoning is enabled.
+
+**Upgrading from v2.4.8** — That version sends `0.1` when `temp` is blank or missing. If the error says only the default value of `1` is supported, try `temp=1` until you upgrade.
+
+### GPT-6.2 Sol and Astra
+
+For project reads, skill references and external tools, keep your existing API key and set these lines in `~/.config/clai.cfg`. Use `model=gpt-6.2-astra` for Astra.
+
+```ini
+api=https://api.openai.com/v1/responses
+model=gpt-6.2-sol
+temp=
+reasoning=low
+```
+
+On the official OpenAI API, CLAI automatically omits temperature for both models, even if your old config still has `temp=0.1`. You can leave `reasoning=` blank for the model default. CLAI maps older `none` and `minimal` settings to `low`, following [OpenAI’s migration guide](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.2-astra).
+
+Chat Completions still works for conversation and Bash proposals. These models require Responses for tool calls. CLAI keeps your chosen endpoint and leaves prior tool exchanges out of Chat Completions requests without changing saved history. OpenAI-compatible services keep their own settings.
+
+### Other provider examples
+
+An OpenAI Responses configuration for GPT-5.2 looks like this.
 
 ```ini
 key=sk-...
@@ -623,6 +661,7 @@ key=ollama
 api=http://localhost:11434/api/chat
 model=gemma4:latest
 json_mode=true
+temp=0.1
 reasoning=true
 ```
 
@@ -798,7 +837,7 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `api` | `https://api.openai.com/v1/chat/completions` | Provider endpoint used for requests and adapter detection. |
 | `model` | `gpt-6-luna` | Model sent to the provider. |
 | `json_mode` | `false` | Ask the provider to enforce CLAI's structured response schema. |
-| `temp` | `0.1` | Sampling temperature. Invalid values fall back to `0.1`. |
+| `temp` | empty | [Optional sampling temperature](#optional-temperature). A missing or blank value uses the provider default. Zero is explicit. Invalid non-empty values fall back to `0.1`. |
 | `tokens` | `500` | Maximum requested output tokens. Invalid or non-positive values fall back to `500`. |
 | `reasoning` | empty | Optional reasoning-effort value; provider behavior is described above. |
 | `system_one_key` | empty | Optional System One-compatible API credential for typed intent routing and risk auditing. |
@@ -871,7 +910,7 @@ Inside an interactive session, use `/tools list` or `/tools reload`. `tools list
 
 Each server's ID namespaces its tools. A server with ID `wikipedia` and MCP tool `lookup` is exposed to the LLM as `wikipedia__lookup`, preventing collisions between independently maintained plugins. Broken manifests and servers produce warnings and are omitted without disabling healthy plugins.
 
-Tool calls are currently available through OpenAI, generic OpenAI-compatible endpoints, and Ollama. Anthropic and Gemini requests do not yet include CLAI tool definitions.
+Tool calls are available through supported OpenAI models and endpoints, generic OpenAI-compatible endpoints and Ollama. [GPT-6.2 Sol and Astra](#gpt-62-sol-and-astra) require Responses for tool calls. Anthropic and Gemini requests do not yet include CLAI tool definitions.
 
 ### Install the Wikipedia tutorial
 
