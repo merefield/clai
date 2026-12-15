@@ -76,6 +76,9 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	if cfg.SystemOneKey != "" || cfg.SystemOneAPI != "https://api.typesafe.ai/v1/systemone" || cfg.SystemOneModel != "jev-latest" {
 		t.Fatalf("unexpected system one defaults: %#v", cfg)
 	}
+	if cfg.DecisionProvider != "system_one" || cfg.OpenAIDecisionsKey != "" {
+		t.Fatal("OpenAI Decisions must be opt-in")
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -333,5 +336,30 @@ func TestFloatValueRejectsNonFiniteValues(t *testing.T) {
 	}
 	if got := floatValue("0.25", 0.1); got != 0.25 {
 		t.Fatalf("finite value = %v", got)
+	}
+}
+
+func TestDecisionSettingsAllowSpaceAroundEquals(t *testing.T) {
+	for _, tc := range []struct{ input, provider, override string }{
+		{"decision_provider = off\n", "off", ""},
+		{"\tdecision_provider = openai\n", "openai", ""},
+		{"decision_provider=openai\nopenai_decisions_key = test-key\n", "openai", "test-key"},
+	} {
+		path := filepath.Join(t.TempDir(), "clai.cfg")
+		if err := os.WriteFile(path, []byte("system_one_key=saved\ndecision_provider=system_one\n"+tc.input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for n := range 2 {
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.DecisionProvider != tc.provider || cfg.OpenAIDecisionsKey != tc.override {
+				t.Errorf("got wrong provider or key source on read %d for %q", n+1, tc.input)
+			}
+			if err := cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

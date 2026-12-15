@@ -89,13 +89,13 @@ func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bo
 	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
 		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")
 	if a.SystemOne != nil {
-		a.UI.Notice("System One · "+providerHost(a.Config.SystemOneAPI),
+		a.UI.Notice(decisionLabel(a.Config),
 			"Risk checks send the request, proposed commands, risk labels and explanations. Explanations may quote file contents and command output.")
 	}
 	if opts.check != nil {
 		detail := "Your check requires separate approval. CLAI keeps it and its output out of the main model and history."
 		if a.SystemOne != nil {
-			detail += " System One receives the check for risk review before approval."
+			detail += " " + decisionName(a.Config) + " receives the check for risk review before approval."
 		}
 		a.UI.Notice("Final check", detail)
 	}

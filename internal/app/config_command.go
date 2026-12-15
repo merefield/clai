@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/merefield/clai/internal/config"
 	"github.com/merefield/clai/internal/provider"
@@ -21,6 +20,11 @@ func ConfigCommand(console *ui.Console, cfg *config.Config, args []string) error
 				{"clai config show", "Find the config file and see active settings."},
 				{"clai setup", "Change your key, provider, model or command approvals."},
 				{"clai context show", "Inspect local guidance and skills."},
+			}},
+			ui.Group{Title: "Intent and risk review", Rows: [][2]string{
+				{"decision_provider", "Choose system_one (Jev), openai (Decisions) or off."},
+				{"openai_decisions_key", "Optional with OpenAI as the main provider. Required for other providers using Decisions."},
+				{"system_one_key", "Enable Jev with a separate System One key."},
 			}},
 			ui.Group{Title: "Settings", Rows: [][2]string{
 				{"risk_appetite", "0 asks every time. 1 runs green. 2 runs green and amber."},
@@ -57,12 +61,12 @@ func showConfig(console *ui.Console, title string, cfg *config.Config) error {
 	if cfg.Key != "" {
 		key = "Set"
 	}
-	audit := "Off"
-	if systemone.Configured(cfg.SystemOneKey, cfg.SystemOneAPI, cfg.SystemOneModel) {
-		audit = "System One · " + providerHost(cfg.SystemOneAPI)
-	} else if strings.TrimSpace(cfg.SystemOneKey) != "" && strings.TrimSpace(cfg.SystemOneModel) != "" {
-		audit = "Invalid system_one_api"
-	}
+	providerGroup := ui.Group{Title: "Provider", Rows: [][2]string{
+		{"Host", providerHost(cfg.API)},
+		{"Model", cfg.Model},
+		{"API key", key},
+	}}
+	providerGroup.Rows = append(providerGroup.Rows, decisionRows(cfg)...)
 	consent := "Ask before starting and sharing results"
 	if cfg.AgentAppetite == 1 {
 		consent = "Start and share results automatically"
@@ -94,13 +98,7 @@ func showConfig(console *ui.Console, title string, cfg *config.Config) error {
 			skills = "Automatic"
 		}
 	}
-	return console.Guide(title, cfg.Path,
-		ui.Group{Title: "Provider", Rows: [][2]string{
-			{"Host", providerHost(cfg.API)},
-			{"Model", cfg.Model},
-			{"API key", key},
-			{"Risk audit", audit},
-		}},
+	return console.Guide(title, cfg.Path, providerGroup,
 		ui.Group{Title: "Commands and agent mode", Rows: [][2]string{
 			{"Risk appetite", fmt.Sprintf("%d · %s", cfg.RiskAppetite, commandPolicy(cfg.RiskAppetite))},
 			{"Danger zone", danger},
@@ -117,6 +115,33 @@ func showConfig(console *ui.Console, title string, cfg *config.Config) error {
 			{"Send folder path", onOff(cfg.ExposeCurrentDir)},
 			{"Result sharing", onOff(cfg.ShareCommandResults) + " for ordinary commands · on for agent tasks"},
 		}})
+}
+
+func decisionRows(cfg *config.Config) [][2]string {
+	if cfg.DecisionProvider == "openai" {
+		source := "Reuses main OpenAI key"
+		if _, err := openAIDecisionsKey(cfg); err != nil {
+			source = "Missing · " + err.Error()
+		} else if cfg.OpenAIDecisionsKey != "" {
+			source = "Separate OpenAI key"
+		}
+		return [][2]string{
+			{"Risk audit", decisionLabel(cfg)},
+			{"Decision model", systemone.OpenAIModel},
+			{"Decision key", source},
+		}
+	}
+	client, err := newDecisionClient(cfg, nil)
+	switch {
+	case err != nil && cfg.DecisionProvider == "system_one":
+		return [][2]string{{"Risk audit", "Invalid system_one_api"}}
+	case err != nil:
+		return [][2]string{{"Risk audit", "Invalid decision_provider"}}
+	case client == nil:
+		return [][2]string{{"Risk audit", "Off"}}
+	default:
+		return [][2]string{{"Risk audit", decisionLabel(cfg)}}
+	}
 }
 
 func onOff(enabled bool) string {

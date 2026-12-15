@@ -28,6 +28,8 @@ json_mode=false
 temp=
 tokens=500
 reasoning=
+decision_provider=system_one
+openai_decisions_key=
 system_one_key=
 system_one_api=https://api.typesafe.ai/v1/systemone
 system_one_model=jev-latest
@@ -68,6 +70,8 @@ type Config struct {
 	Temperature              *float64 // nil lets the provider choose. Zero is an explicit setting.
 	Tokens                   int
 	Reasoning                string
+	DecisionProvider         string
+	OpenAIDecisionsKey       string
 	SystemOneKey             string
 	SystemOneAPI             string
 	SystemOneModel           string
@@ -174,6 +178,12 @@ func parse(path string, input io.Reader) (*Config, error) {
 		if !ok || key == "" {
 			continue
 		}
+		// A space before '=' must not silently change the decision provider
+		// or credential. Preserve the spelling of unrelated legacy settings.
+		switch name := strings.TrimSpace(key); name {
+		case "decision_provider", "openai_decisions_key":
+			key = name
+		}
 		if _, exists := values[key]; !exists {
 			order = append(order, key)
 		}
@@ -213,6 +223,8 @@ func (c *Config) refresh() {
 	}
 	c.Tokens = intValue(c.values["tokens"], 500, 1)
 	c.Reasoning = c.values["reasoning"]
+	c.DecisionProvider = strings.ToLower(stringValue(strings.TrimSpace(c.values["decision_provider"]), "system_one"))
+	c.OpenAIDecisionsKey = strings.TrimSpace(c.values["openai_decisions_key"])
 	c.SystemOneKey = c.values["system_one_key"]
 	c.SystemOneAPI = stringValue(c.values["system_one_api"], "https://api.typesafe.ai/v1/systemone")
 	c.SystemOneModel = stringValue(c.values["system_one_model"], "jev-latest")
