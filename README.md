@@ -339,7 +339,7 @@ clai --question "Compare git merge and git rebase in a short Markdown table"
 
 CLAI uses your terminal's palette and width. **▸** marks actions in cyan. A blue **│** separates the explanation from the command, whose green, amber or red color indicates risk. **›** marks a prompt. **── Output** appears only when a command writes to stdout or stderr. CLAI leaves that live output untouched. **◆** marks the answer, interpretation or agent summary in magenta.
 
-Terminal status lines pair a symbol with readable text, such as `✓ Done`, `× Cancelled` or `! Failed (exit 7)`. Redirected output keeps the existing `[ok]`, `[cancel]` and `[error]` markers. Wrapped prompts and explanations line up under their text. In help and settings, long values move below their labels on narrow screens.
+Terminal status lines pair a symbol with readable text, such as `✓ Done`, `× Cancelled` or `! Failed (exit 7)`. Redirected output keeps the existing `[ok]`, `[cancel]` and `[error]` markers. Wrapped prompts and explanations line up under their text. In help and settings, long values move below their labels on narrow screens. Context, skill and tool listings keep paths and descriptions with their entries.
 
 Set `hi_contrast=true` to keep the terminal's default text color for prose, including commentary, while retaining Markdown emphasis. `NO_COLOR=1` keeps the labels and layout without ANSI styling. Very narrow terminals, `TERM=dumb`, and redirected output show the original Markdown. Oversized or unusually large table layouts also fall back to the original text.
 

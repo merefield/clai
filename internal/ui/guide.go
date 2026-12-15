@@ -53,11 +53,45 @@ func singleLine(text string) string {
 	}, safeTerminalText(text))
 }
 
+// Formatted reports whether stdout can show a structured terminal view.
+// Input can be redirected independently of the output.
+func (c *Console) Formatted() bool { return c.formatWidth() > 0 }
+
+// ListItem prints a local entry with literal, indented details. Keep the
+// simple heading and two-space indentation when listing tools in a pipe.
+func (c *Console) ListItem(title string, details ...string) {
+	width := c.formatWidth()
+	var b strings.Builder
+	if width > 0 {
+		b.WriteString(actionHeading(singleLine(title), width))
+	} else {
+		b.WriteString(singleLine(title))
+	}
+	for _, detail := range details {
+		b.WriteByte('\n')
+		b.WriteString(hanging("  ", singleLine(detail), width))
+	}
+	if width > 0 {
+		c.section(b.String())
+	} else {
+		c.Plain(b.String() + "\n")
+	}
+}
+
+// Message keeps a single-line result unadorned for scripts.
+func (c *Console) Message(text string) {
+	if c.Formatted() {
+		c.Info(text)
+	} else {
+		c.Plain(text + "\n")
+	}
+}
+
 // Guide aligns values across sections. On narrow terminals the descriptions
 // move below their labels. Redirected output stays plain and unwrapped.
 func (c *Console) Guide(title, subtitle string, groups ...Group) error {
 	width := max(0, c.terminalWidth()-sectionLeftMargin-sectionRightMargin)
-	styled := c.formatWidth() > 0
+	styled := c.Formatted()
 	maxLabel := 0
 	for _, group := range groups {
 		for _, row := range group.Rows {

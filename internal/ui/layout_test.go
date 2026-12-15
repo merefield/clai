@@ -75,11 +75,16 @@ func TestGuideAlignsLabelsAndStacksLongValues(t *testing.T) {
 				t.Fatalf("untrusted data changed layout: %q", out.String())
 			}
 			if width >= 39 {
-				for _, line := range strings.Split(plain, "\n") {
-					for _, value := range []string{"gpt-6", "Set", "Off"} {
-						if head, ok := strings.CutSuffix(line, value); ok && ansi.StringWidth(head) != 23 {
-							t.Fatalf("unaligned value %q in %q", value, line)
+				for _, value := range []string{"gpt-6", "Set", "Off"} {
+					found := false
+					for line := range strings.SplitSeq(plain, "\n") {
+						if head, ok := strings.CutSuffix(line, value); ok && ansi.StringWidth(head) == 23 {
+							found = true
+							break
 						}
+					}
+					if !found {
+						t.Fatalf("missing or unaligned value %q in %q", value, plain)
 					}
 				}
 			}
@@ -87,6 +92,26 @@ func TestGuideAlignsLabelsAndStacksLongValues(t *testing.T) {
 				t.Fatalf("long value should have its own line: %q", plain)
 			}
 		})
+	}
+}
+
+func TestLocalListingsKeepLiteralTextAndPlainTranscripts(t *testing.T) {
+	c, out := markdownConsole(t, 32)
+	t.Setenv("NO_COLOR", "1")
+	c.ListItem("build · project", "/some/long/path/to/a/skill/SKILL.md", "Read **this** file\ncarefully.\x1b[2J")
+	c.Message("Reloaded 1 skill.")
+	checkLayout(t, out.String(), 32)
+	for _, want := range []string{"  ▸ build · project", "    /some/long/path", "    Read **this** file", "    carefully.", "  │ Reloaded 1 skill."} {
+		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "\x1b") {
+			t.Fatalf("expected literal %q in %q", want, out.String())
+		}
+	}
+	out.Reset()
+	c.width = 0
+	c.ListItem("demo (demo.json)", "lookup", "validate")
+	c.Message("Reloaded 2 external tools.")
+	if want := "demo (demo.json)\n  lookup\n  validate\nReloaded 2 external tools.\n"; out.String() != want {
+		t.Fatalf("changed listing in pipe: %q", out.String())
 	}
 }
 

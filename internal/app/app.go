@@ -234,12 +234,12 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 			if err := a.reloadTools(ctx); err != nil {
 				return true, err
 			}
-			fmt.Fprintf(a.UI.Out, "Reloaded %d external tool(s).\n", a.Tools.Len())
+			a.UI.Message(fmt.Sprintf("Reloaded %d external tool(s).", a.Tools.Len()))
 			return true, nil
 		}
 		if a.ToolManager == nil {
 			for _, name := range a.Tools.Names() {
-				fmt.Fprintln(a.UI.Out, name)
+				a.UI.ListItem(name)
 			}
 			return true, nil
 		}
@@ -248,14 +248,11 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		}
 		servers := a.ToolManager.Servers()
 		if len(servers) == 0 {
-			fmt.Fprintf(a.UI.Out, "No external tools loaded from %s.\n", a.ToolManager.Directory())
+			a.UI.Message(fmt.Sprintf("No external tools loaded from %s.", a.ToolManager.Directory()))
 			return true, nil
 		}
 		for _, server := range servers {
-			fmt.Fprintf(a.UI.Out, "%s (%s)\n", server.ID, server.Manifest)
-			for _, name := range server.Tools {
-				fmt.Fprintf(a.UI.Out, "  %s\n", name)
-			}
+			a.UI.ListItem(fmt.Sprintf("%s (%s)", server.ID, server.Manifest), server.Tools...)
 		}
 		return true, nil
 	}
@@ -288,7 +285,7 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		if a.Config.ShareCommandResults {
 			state = "enabled"
 		}
-		fmt.Fprintf(a.UI.Out, "Command result sharing is %s.\n", state)
+		a.UI.Message("Command result sharing is " + state + ".")
 		return true, nil
 	}
 	if len(args) == 1 && args[0] == "--toggle-results-sharing" {
@@ -303,7 +300,7 @@ func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, e
 		if a.Config.ShareCommandResults {
 			state = "enabled"
 		}
-		fmt.Fprintf(a.UI.Out, "Command result sharing is now %s.\n", state)
+		a.UI.Message("Command result sharing is now " + state + ".")
 		return true, nil
 	}
 	return false, nil

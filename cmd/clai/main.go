@@ -96,11 +96,11 @@ func help(console *ui.Console) error {
 		ui.Group{Title: "Agent mode", Rows: [][2]string{
 			{"clai --agent <task>", "Work through a task under your risk policy."},
 			{"clai agent <task>", "Use /agent <task> inside a session."},
-			{"clai --agent --check", "Use '<command>' <task> to verify once with Bash."},
+			{"clai --agent --check CMD", "Verify once with Bash. Put the task after CMD."},
 		}},
 		ui.Group{Title: "Local commands", Rows: [][2]string{
 			{"clai config show", "Inspect approvals, access and result sharing."},
-			{"clai config --help", "Adjust approvals and the agent action limit."},
+			{"clai config --help", "Explain approvals and the agent action limit."},
 			{"clai setup", "Configure a provider and command approvals."},
 			{"clai context show", "Inspect local guidance."},
 			{"clai skills --help", "Find and use local skills."},
