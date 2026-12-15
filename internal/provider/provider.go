@@ -425,6 +425,9 @@ func parseResponses(raw map[string]any) (Response, error) {
 		}
 	}
 	finish := stringField(raw, "status")
+	if details, ok := raw["incomplete_details"].(map[string]any); finish == "incomplete" && ok && details["reason"] == "max_output_tokens" {
+		finish = "length"
+	}
 	// Preserve an incomplete or failed status even if the response contains
 	// partial tool calls. Agent mode checks it before requesting file access.
 	if len(calls) > 0 && (finish == "" || finish == "completed") {

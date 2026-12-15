@@ -77,6 +77,54 @@ func TestProjectQuestionUsesBoundedToolsWithoutCommandOrPersistentObservations(t
 	}
 }
 
+func TestTruncatedProjectSummaryRetriesOnceWithoutActions(t *testing.T) {
+	read := provider.Response{ID: "file-response", ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}}
+	partial := provider.Response{Text: `{"cmd":"","info":"incomplete-fragment`, FinishReason: "length"}
+	answer := provider.Response{Text: `{"cmd":"must-not-run","info":"Start with make serve","risk":"none","variables":[]}`, FinishReason: "stop"}
+	for _, tc := range []struct {
+		name     string
+		first    provider.Response
+		retry    provider.Response
+		requests int
+		success  bool
+	}{
+		{"short answer", partial, answer, 3, true},
+		{"truncated twice", partial, partial, 3, false},
+		{"requested another read", partial, read, 3, false},
+		{"filtered", provider.Response{FinishReason: "content_filter"}, answer, 2, false},
+		{"partial tool call", provider.Response{FinishReason: "length", ToolCalls: read.ToolCalls}, answer, 2, false},
+		{"complete", answer, provider.Response{}, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			contextFile(t, "README.md", "project-only-evidence: make serve")
+			a.Config.Set("risk_appetite", "2")
+			client := &fakeClient{tools: true, responses: []provider.Response{read, tc.first, tc.retry}}
+			a.Client = client
+			err := a.Run(t.Context(), []string{"--project", projectQuestion})
+			if (err == nil) != tc.success || len(client.requests) != tc.requests || len(a.Runner.(*fakeRunner).calls) > 0 {
+				t.Fatalf("unexpected project retry: %v / %d / %s", err, len(client.requests), out)
+			}
+			if tc.requests == 3 {
+				last := client.requests[2]
+				text := requestText(last)
+				if last.AllowAgentOffer || len(last.Tools) > 0 || last.PreviousResponseID != "" ||
+					!strings.Contains(text, "project-only-evidence") || !strings.Contains(text, "output limit") || strings.Contains(text, "incomplete-fragment") {
+					t.Fatalf("unsafe summary retry: %+v", last)
+				}
+			}
+			if strings.Count(out.String(), `Read "README.md"`) != 1 || strings.Contains(out.String(), "Start with make serve") != tc.success {
+				t.Fatalf("wrong project output: %s", out)
+			}
+			for _, secret := range []string{"incomplete-fragment", "project-only-evidence", "must-not-run"} {
+				if strings.Contains(out.String()+a.History.Render(true), secret) {
+					t.Errorf("project retry exposed %q", secret)
+				}
+			}
+		})
+	}
+}
+
 func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
 	for _, answer := range []string{"", "\n", "no\n", "yeah\n", "y\n", "yes\n"} {
 		t.Run("answer="+strings.TrimSpace(answer), func(t *testing.T) {

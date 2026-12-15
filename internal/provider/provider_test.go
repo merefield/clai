@@ -191,6 +191,19 @@ func TestIncompleteResponsePreservesStatusWithToolCalls(t *testing.T) {
 	}
 }
 
+func TestResponsesOnlyReportsLengthForOutputTokenLimit(t *testing.T) {
+	for reason, want := range map[string]string{"max_output_tokens": "length", "content_filter": "incomplete"} {
+		response, err := parseResponses(map[string]any{
+			"status":             "incomplete",
+			"incomplete_details": map[string]any{"reason": reason},
+			"output":             []any{map[string]any{"type": "message"}},
+		})
+		if err != nil || response.FinishReason != want {
+			t.Errorf("reason %q: got %q, %v", reason, response.FinishReason, err)
+		}
+	}
+}
+
 func TestCompleteGenericOpenAICompatible(t *testing.T) {
 	var request map[string]any
 	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

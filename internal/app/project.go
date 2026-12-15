@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/merefield/clai/internal/guidance"
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/projectfiles"
+	"github.com/merefield/clai/internal/provider"
 	"github.com/merefield/clai/internal/skills"
 	"github.com/merefield/clai/pkg/tool"
 )
@@ -31,6 +33,26 @@ func (r *requestContext) projectOnly() bool {
 
 func (r *requestContext) internalOnly() bool {
 	return r != nil && (r.agent != nil || r.projectOnly())
+}
+
+// A truncated JSON answer would otherwise be printed and saved as plain
+// text. Reuse the read-only evidence once, without replaying the fragment,
+// requesting more tools or giving the model an execution path.
+func (a *Application) retryProjectSummary(ctx context.Context, original provider.Response) (provider.Response, error) {
+	reason := strings.ToLower(original.FinishReason)
+	if (reason != "length" && reason != "max_tokens") || len(original.ToolCalls) != 0 || !a.requestContext.project.observed {
+		return provider.Response{}, errors.New("the provider did not finish the project response")
+	}
+	a.UI.Info("The project answer hit the output limit. Requesting a shorter summary.")
+	a.requestContext.observations.AppendText("user", "The answer exceeded the output limit. No more tools are available. Use only the project evidence already supplied. Give the essential answer in under 60 words, including any required commands in info. Return one complete CLAI JSON object with empty cmd and variables and risk none.")
+	response, err := a.nextResponse(ctx, "question", provider.Request{})
+	if err != nil {
+		return provider.Response{}, err
+	}
+	if len(response.ToolCalls) != 0 || !completedResponse(response.FinishReason) {
+		return provider.Response{}, errors.New("the provider did not finish the shorter project answer. Try a narrower question or increase tokens in the CLAI config")
+	}
+	return response, nil
 }
 
 func (a *Application) prepareProject(kind string, explicit bool) error {

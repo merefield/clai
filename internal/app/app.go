@@ -394,6 +394,12 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		if err != nil {
 			return err
 		}
+		if snapshot.projectOnly() && response.FinishReason != "tool_calls" && !completedResponse(response.FinishReason) {
+			response, err = a.retryProjectSummary(ctx, response)
+			if err != nil {
+				return err
+			}
+		}
 		reply := parseReplyOrText(response.Text)
 		if reply.NeedsAgent {
 			if !offer || !validAgentOffer(response) {
@@ -605,6 +611,9 @@ func (a *Application) messages(kind string, allowAgentOffer bool) []model.Messag
 	}
 	if a.requestContext.projectOnly() {
 		capability = "Answer this project question using only the available read-only tools. Shell execution and external tools are disabled."
+		if a.requestContext.project.observed {
+			capability += " For a startup summary, give one short documented path for this platform in under 100 words. Include the prerequisites, setup, launch command and address when available. Omit other installation methods unless requested."
+		}
 	}
 	if kind == "agent" || kind == "agent_summary" {
 		capability = "External tools are disabled. Only the listed read-only tools are available."

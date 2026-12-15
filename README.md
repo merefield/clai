@@ -208,6 +208,8 @@ clai --project "Compare the startup script in package.json with the setup guide.
 
 Ordinary requests and `--question` can ask for access in a terminal. `--execute` and generic shell examples use their existing command workflows. Set `project_files_enabled=false` to disable these three tools, including `--project`. Neither `use_tools` nor `share_command_results` needs to be enabled. A model with tool calling is required through the OpenAI, OpenAI-compatible or Ollama adapter.
 
+If the provider reports that a project answer hit the output token limit after reading files, CLAI asks once for a shorter summary using the same excerpts. That extra request has tools and execution disabled. If it also runs out of space, ask a narrower question or increase `tokens` in your config.
+
 | Built-in tool | What the provider can request |
 | --- | --- |
 | `list_files` | List one directory, optionally filtering names with a glob such as `*.md`. |
