@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ type Request struct {
 	Messages           []model.Message
 	Tools              []model.ToolDefinition
 	PreviousResponseID string
+	AllowAgentOffer    bool
 }
 
 type Response struct {
@@ -141,6 +143,7 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		effort = "none"
 	}
 	if ollama {
+		payload["messages"] = ollamaMessages(input.Messages)
 		payload["stream"] = false
 		payload["options"] = map[string]any{"num_predict": c.config.Tokens, "temperature": c.config.Temperature}
 		if c.config.JSONMode || c.config.Reasoning != "" {
@@ -156,7 +159,7 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		payload["max_completion_tokens"] = c.config.Tokens
 		if c.config.JSONMode {
 			if c.kind == OpenAI {
-				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "clai_response", "strict": true, "schema": responseSchema()}}
+				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "clai_response", "strict": true, "schema": input.responseSchema()}}
 			} else {
 				payload["response_format"] = map[string]any{"type": "json_object"}
 			}
@@ -170,6 +173,38 @@ func (c *HTTPClient) openAIPayload(input Request) map[string]any {
 		payload["tool_choice"] = "auto"
 	}
 	return payload
+}
+
+// Native Ollama expects an argument object and the tool name on the result.
+// Keep the shared transcript in Chat Completions format for other providers.
+func ollamaMessages(messages []model.Message) []map[string]any {
+	items := make([]map[string]any, 0, len(messages))
+	names := make(map[string]string)
+	for _, message := range messages {
+		item := map[string]any{"role": message.Role, "content": message.ContentText()}
+		if len(message.ToolCalls) > 0 {
+			clear(names)
+			calls := make([]map[string]any, len(message.ToolCalls))
+			for i, call := range message.ToolCalls {
+				names[call.ID] = call.Function.Name
+				var args map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil || args == nil {
+					// A rejected tool call can still have a tool error to replay.
+					args = map[string]json.RawMessage{}
+				}
+				calls[i] = map[string]any{"id": call.ID, "type": "function", "function": map[string]any{
+					"index": i, "name": call.Function.Name, "arguments": args,
+				}}
+			}
+			item["tool_calls"] = calls
+		}
+		if message.Role == "tool" {
+			item["tool_call_id"] = message.ToolCallID
+			item["tool_name"] = names[message.ToolCallID]
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 func (c *HTTPClient) responsesPayload(input Request) map[string]any {
@@ -190,7 +225,7 @@ func (c *HTTPClient) responsesPayload(input Request) map[string]any {
 		payload["instructions"] = instructions
 	}
 	if c.config.JSONMode {
-		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": responseSchema()}}
+		payload["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "strict": true, "schema": input.responseSchema()}}
 	}
 	if c.config.Reasoning != "" && reasoningModel {
 		payload["reasoning"] = map[string]any{"effort": c.config.Reasoning}
@@ -281,7 +316,7 @@ func (c *HTTPClient) anthropicPayload(input Request) map[string]any {
 		payload["system"] = system
 	}
 	if c.config.JSONMode {
-		payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "schema": responseSchema()}}
+		payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "clai_response", "schema": input.responseSchema()}}
 	}
 	return payload
 }
@@ -295,7 +330,7 @@ func (c *HTTPClient) geminiPayload(input Request) map[string]any {
 	generation := map[string]any{"maxOutputTokens": c.config.Tokens, "temperature": c.config.Temperature}
 	if c.config.JSONMode {
 		generation["responseMimeType"] = "application/json"
-		generation["responseJsonSchema"] = responseSchema()
+		generation["responseJsonSchema"] = input.responseSchema()
 	}
 	payload := map[string]any{"contents": contents, "generationConfig": generation}
 	if system != "" {
@@ -328,7 +363,8 @@ func splitSystem(messages []model.Message, assistantRole string) (string, []mode
 
 func (c *HTTPClient) parse(body []byte) (Response, error) {
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
+	// Reject duplicate names before converting structured content to maps.
+	if err := jsonv2.Unmarshal(body, &raw); err != nil {
 		return Response{}, err
 	}
 	switch c.kind {
@@ -349,7 +385,11 @@ func (c *HTTPClient) parse(body []byte) (Response, error) {
 		}
 		if isOllama(c.config.API) {
 			message, _ := raw["message"].(map[string]any)
-			return Response{Text: contentString(message["content"]), FinishReason: stringField(raw, "done_reason"), ToolCalls: parseToolCalls(message["tool_calls"])}, nil
+			finish := stringField(raw, "done_reason")
+			if raw["done"] == false {
+				finish = "incomplete"
+			}
+			return Response{Text: contentString(message["content"]), FinishReason: finish, ToolCalls: parseToolCalls(message["tool_calls"])}, nil
 		}
 		choices, _ := raw["choices"].([]any)
 		if len(choices) == 0 {
@@ -368,8 +408,14 @@ func parseResponses(raw map[string]any) (Response, error) {
 	}
 	var text strings.Builder
 	var calls []model.ToolCall
+	finish := stringField(raw, "status")
 	for index, item := range output {
 		object, _ := item.(map[string]any)
+		if object["type"] == "message" || object["type"] == "function_call" {
+			if status := stringField(object, "status"); status != "" && status != "completed" && (finish == "" || finish == "completed") {
+				finish = "incomplete"
+			}
+		}
 		switch object["type"] {
 		case "message":
 			content, _ := object["content"].([]any)
@@ -390,8 +436,12 @@ func parseResponses(raw map[string]any) (Response, error) {
 			calls = append(calls, model.ToolCall{ID: id, Type: "function", Function: model.FunctionCall{Name: contentString(object["name"]), Arguments: contentString(object["arguments"])}})
 		}
 	}
-	finish := stringField(raw, "status")
-	if len(calls) > 0 {
+	if details, ok := raw["incomplete_details"].(map[string]any); finish == "incomplete" && ok && details["reason"] == "max_output_tokens" {
+		finish = "length"
+	}
+	// Preserve an incomplete or failed status even if the response contains
+	// partial tool calls. Agent mode checks it before requesting file access.
+	if len(calls) > 0 && (finish == "" || finish == "completed") {
 		finish = "tool_calls"
 	}
 	return Response{ID: stringField(raw, "id"), Text: text.String(), FinishReason: finish, ToolCalls: calls}, nil
@@ -496,15 +546,17 @@ func isReasoningModel(name string) bool {
 	return strings.HasPrefix(name, "o") || strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "codex")
 }
 
-func responseSchema() map[string]any {
-	return map[string]any{
-		"type": "object", "additionalProperties": false,
-		"properties": map[string]any{
-			"cmd":       map[string]any{"type": "string", "description": "Shell command to run. Use an empty string if no command should be suggested."},
-			"info":      map[string]any{"type": "string", "description": "Short explanation of the answer or command."},
-			"risk":      map[string]any{"type": "string", "enum": []string{model.RiskNone, model.RiskReversible, model.RiskDanger}},
-			"variables": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"name": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"name", "prompt"}}},
-		},
-		"required": []string{"cmd", "info", "risk", "variables"},
+func (input Request) responseSchema() map[string]any {
+	properties := map[string]any{
+		"cmd":       map[string]any{"type": "string", "description": "Shell command to run. Use an empty string if no command should be suggested."},
+		"info":      map[string]any{"type": "string", "description": "Short explanation of the answer or command."},
+		"risk":      map[string]any{"type": "string", "enum": []string{model.RiskNone, model.RiskReversible, model.RiskDanger}},
+		"variables": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"name": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"name", "prompt"}}},
 	}
+	required := []string{"cmd", "info", "risk", "variables"}
+	if input.AllowAgentOffer {
+		properties["needs_agent"] = map[string]any{"type": "boolean", "description": "Offer one agent task only for actions requiring multiple dependent steps. Leave cmd empty when true."}
+		required = append(required, "needs_agent")
+	}
+	return map[string]any{"type": "object", "additionalProperties": false, "properties": properties, "required": required}
 }

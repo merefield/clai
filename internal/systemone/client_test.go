@@ -147,11 +147,39 @@ func TestRouteIntentUsesChoiceQuestion(t *testing.T) {
 		t.Fatalf("intent question = %#v", intent)
 	}
 	criteria := intent["criteria"].(map[string]any)
+	if _, ok := criteria[IntentAgent]; ok {
+		t.Fatal("agent mode should be absent when unavailable")
+	}
 	if !strings.Contains(criteria[IntentQuestion].(string), "read the README") {
 		t.Fatalf("project reading should route to questions: %v", criteria)
 	}
 	if !strings.Contains(criteria[IntentHowTo].(string), "how to uninstall this") {
 		t.Fatalf("missing how-to routing guidance: %v", criteria)
+	}
+}
+
+func TestRouteIntentOffersAgentForDependentActions(t *testing.T) {
+	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var payload struct {
+			State     map[string]any
+			Questions map[string]struct{ Criteria map[string]string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		criteria := payload.Questions["intent"].Criteria
+		if len(payload.State) != 2 || !strings.Contains(criteria[IntentAgent], "dependent steps") || !strings.Contains(criteria[IntentQuestion], "read the README") {
+			t.Fatalf("bad routing question: %+v", payload)
+		}
+		return jsonResponse(`{"answers":{"intent":{"type":"choice","choice":"agent","confidence":0.92,"probabilities":{"agent":0.92,"execute":0.06,"question":0.02,"how_to":0,"clear_history":0}}}}`), nil
+	})}
+	client, err := New("key", "https://example.test", "model", httpClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := client.RouteIntent(t.Context(), IntentRequest{UserRequest: "fix the failing build and retest", AllowAgentOffer: true})
+	if err != nil || decision.Intent != IntentAgent {
+		t.Fatalf("expected an offer: %+v %v", decision, err)
 	}
 }
 

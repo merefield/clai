@@ -3,11 +3,33 @@ package main
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/merefield/clai/internal/app"
+	"github.com/merefield/clai/internal/runner"
 )
+
+func TestRootCommandHistoryNeedsNoExecutionMarker(t *testing.T) {
+	if runner.InsideCLAI() {
+		t.Skip("this test invokes the CLI and requires a non-CLAI parent")
+	}
+	root := t.TempDir()
+	t.Setenv("CLAI_CONFIG", filepath.Join(root, "clai.cfg"))
+	t.Setenv("CLAI_HISTORY", filepath.Join(root, "history.json"))
+	// A second attempt to register this process would fail.
+	release, err := runner.RegisterExecution()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	command := newRootCommand(t.Context())
+	command.SetArgs([]string{"--show-history"})
+	if err := command.Execute(); err != nil {
+		t.Fatalf("history required an execution marker: %v", err)
+	}
+}
 
 func TestRootCommandVersion(t *testing.T) {
 	command := newRootCommand(context.Background())

@@ -34,7 +34,7 @@ func (a *Application) copyCommand(ctx context.Context, command string) error {
 
 func (a *Application) commandChoice(ctx context.Context, prompt, command string) (string, error) {
 	for {
-		choice, err := a.UI.Choice(prompt)
+		choice, err := a.UI.ChoiceContext(ctx, prompt)
 		if err != nil || choice != "c" {
 			return choice, err
 		}

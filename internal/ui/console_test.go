@@ -9,9 +9,74 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/merefield/clai/internal/model"
 )
+
+func TestTerminalTranscriptDistinguishesStepsOutputAndAnswers(t *testing.T) {
+	for _, mode := range []string{"colour", "monochrome", "high contrast", "literal", "dumb", "redirected"} {
+		t.Run(mode, func(t *testing.T) {
+			c, output := markdownConsole(t, 39)
+			c.highContrast = mode == "high contrast"
+			c.Markdown = mode != "literal"
+			switch mode {
+			case "monochrome":
+				t.Setenv("NO_COLOR", "1")
+			case "dumb":
+				t.Setenv("TERM", "dumb")
+			case "redirected":
+				c.width = 0
+			}
+			c.Notice("Result sharing · api.test", "Commands can contain secrets.")
+			c.Action("Agent action 1/10", "Read \"**README**.md\"\x1b[2J")
+			c.Command("Agent action 2/10", model.Reply{
+				Command: "printf '**literal**'", Info: "Verifies **one** build using the instructions in the guide.",
+			})
+			_, _ = c.Prompt("execute command? [y/N]: ")
+			output.WriteString("y\n")
+			if before := c.CommandOutput(); before != nil {
+				before()
+			}
+			output.WriteString("**literal**\n")
+			c.OK("[ok]")
+			c.Answer("Summary", "The build **passed**.")
+			got := output.String()
+			plain := ansi.Strip(got)
+			if strings.Contains(got, "\x1b[2J") || !strings.Contains(plain, "printf '**literal**'") || !strings.Contains(plain, "**README**.md") {
+				t.Fatalf("unsafe or reformatted action: %q", got)
+			}
+			if (mode == "monochrome" || mode == "dumb" || mode == "redirected") && got != plain {
+				t.Fatalf("unexpected styling: %q", got)
+			}
+			if mode == "dumb" || mode == "redirected" {
+				if strings.Contains(plain, "── Output") || strings.Contains(plain, "◆ Summary") || !strings.Contains(plain, "**passed**") {
+					t.Fatalf("unexpected layout in plain mode: %q", got)
+				}
+				return
+			}
+			rest := plain
+			for _, want := range []string{"▸ Agent action 1/10", "▸ Agent action 2/10", "│ Verifies", "› execute command?", "── Output\n**literal**", "[ok]", "◆ Summary"} {
+				var ok bool
+				if _, rest, ok = strings.Cut(rest, want); !ok {
+					t.Fatalf("missing or misplaced %q in %q", want, plain)
+				}
+			}
+			if strings.Contains(got, "**passed**") != (mode == "literal") {
+				t.Fatalf("did not respect markdown setting: %q", got)
+			}
+			if mode == "colour" && (!strings.Contains(got, accent(actionColor).Bold().Styled("▸ Agent action 2/10")) ||
+				!strings.Contains(got, accent(noteColor).Bold().Styled("── Output"))) {
+				t.Fatalf("lost action or output styling: %q", got)
+			}
+			for _, line := range strings.Split(plain, "\n") {
+				if ansi.StringWidth(line) > c.width-sectionRightMargin {
+					t.Fatalf("terminal overflow: %q", line)
+				}
+			}
+		})
+	}
+}
 
 func TestSpinnerKeepsRedirectedOutputAndDumbTerminalsPlain(t *testing.T) {
 	for _, dumb := range []bool{false, true} {

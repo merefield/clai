@@ -14,10 +14,13 @@ type Variable struct {
 }
 
 type Reply struct {
-	Command   string     `json:"cmd"`
-	Info      string     `json:"info"`
-	Risk      string     `json:"risk"`
-	Variables []Variable `json:"variables"`
+	// NeedsAgent is only requested on the first round of an ordinary terminal
+	// request. The routing reply itself is never executed.
+	NeedsAgent bool       `json:"needs_agent,omitempty"`
+	Command    string     `json:"cmd"`
+	Info       string     `json:"info"`
+	Risk       string     `json:"risk"`
+	Variables  []Variable `json:"variables"`
 }
 
 type FunctionCall struct {

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/merefield/clai/internal/app"
+	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/shellintegration"
 )
 
@@ -28,9 +29,23 @@ func main() {
 
 func newRootCommand(ctx context.Context) *cobra.Command {
 	return &cobra.Command{
-		Use:                "clai [request...]",
-		Short:              "AI-powered terminal assistant",
-		Long:               "AI-powered terminal assistant. Use clai --question <question> for an answer or clai --execute <request> for a command proposal governed by your risk policy. Use clai --project <question> to allow read-only project searches and share excerpts with your provider for one request. Use clai copy to copy the latest command. Use --skill NAME to select a local Agent Skill. Inspect context with clai context show or clai skills --help without an API key.",
+		Use:   "clai [request...]",
+		Short: "AI-powered terminal assistant",
+		Long: `AI-powered terminal assistant. Run clai alone for an interactive session.
+
+  clai --question <question>    Ask for an answer without running commands.
+  clai --project <question>     Allow read-only project searches and share excerpts.
+  clai --execute <request>      Propose one command under your risk policy.
+  clai --agent <task>           Take up to ten actions under your risk policy.
+  clai copy                     Copy the latest recorded command.
+
+CLAI can offer agent mode for a multi-step request in a terminal.
+Set agent_appetite=1 to start it and share task results automatically.
+Command risk and project access checks still apply. You can also use
+clai agent <task> or type /agent <task> at the interactive prompt.
+
+Use --skill NAME to select a local Agent Skill. Inspect context with
+clai context show or clai skills --help without an API key.`,
 		Version:            app.CurrentVersion(),
 		DisableFlagParsing: true,
 		SilenceErrors:      true,
@@ -54,6 +69,9 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 				}
 				fmt.Fprintln(command.OutOrStdout(), initialization)
 				return nil
+			}
+			if runner.InsideCLAI() {
+				return errors.New(runner.NestedAgentError)
 			}
 			application, err := app.New(ctx, os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {

@@ -42,6 +42,34 @@ func TestParseReplyAcceptsCodeFence(t *testing.T) {
 	}
 }
 
+func TestEmptyVariableObjectOnlyAppliesToAnswers(t *testing.T) {
+	text := `{"cmd":"","info":"# Launch\n\nRun **make serve**","risk":"none","variables":{}}`
+	reply, err := ParseReply(text)
+	if err != nil || reply.Info != "# Launch\n\nRun **make serve**" || reply.Command != "" || len(reply.Variables) != 0 {
+		t.Fatalf("read-only answer: %+v, %v", reply, err)
+	}
+	for _, malformed := range []string{
+		`{"cmd":"printf hello","info":"Print","risk":"none","variables":{}}`,
+		`{"cmd":"","info":"Request","risk":"none","variables":{"name":"x"}}`,
+	} {
+		if _, err := ParseReply(malformed); err == nil {
+			t.Fatalf("accepted malformed proposal %s", malformed)
+		}
+	}
+	if _, ok := decodeAgentReply(text); ok {
+		t.Fatal("agent reply must still require an array")
+	}
+}
+
+func TestAmbiguousRoutingFieldsCannotTurnAnOfferIntoACommand(t *testing.T) {
+	for _, duplicate := range []string{`"needs_agent"`, `" needs_agent "`, `"Needs_Agent"`} {
+		text := `{"needs_agent":true,"cmd":"printf unexpected","info":"Offer","risk":"none","variables":[],` + duplicate + `:false}`
+		if reply, err := ParseReply(text); err == nil {
+			t.Fatalf("ambiguous routing field %s produced a reply: %+v", duplicate, reply)
+		}
+	}
+}
+
 func TestUnknownRiskFailsClosedForCommands(t *testing.T) {
 	if got := NormalizeRisk("safe", "rm file"); got != model.RiskDanger {
 		t.Fatalf("risk = %q", got)

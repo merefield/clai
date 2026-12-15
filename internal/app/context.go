@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/merefield/clai/internal/guidance"
+	"github.com/merefield/clai/internal/history"
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/skills"
 	"github.com/merefield/clai/pkg/tool"
@@ -20,7 +21,10 @@ type requestContext struct {
 	index    string
 	internal *tool.Registry
 	project  *projectAccess
-	redact   []int
+	agent    *agentTask
+	// File excerpts, agent observations and intermediate replies live only for this request.
+	observations history.Store
+	redact       []int
 }
 
 func (r *requestContext) Close() {
@@ -126,37 +130,31 @@ func (a *Application) runInternalTool(ctx context.Context, call model.ToolCall) 
 	if a.requestContext == nil || a.requestContext.internal.Len() == 0 || !a.Client.SupportsTools() {
 		return "", fmt.Errorf("skill reference reader is unavailable; no active skill has approved references")
 	}
-	result, err := a.requestContext.internal.Execute(ctx, call.Function.Name, call.Function.Arguments)
-	if err == nil && !a.Config.SkillsQuiet {
-		a.UI.Info("Read active skill reference.")
-	}
-	return result, err
+	return a.requestContext.internal.Execute(ctx, call.Function.Name, call.Function.Arguments)
 }
 
 func parseRequestOptions(args []string) ([]string, []string, string, error) {
 	selected := []string{}
 	kind := ""
+	if len(args) > 0 && args[0] == "agent" {
+		kind, args = "agent", args[1:]
+	}
 	for len(args) > 0 {
 		switch args[0] {
 		case "--skill":
 			if len(args) < 2 || strings.HasPrefix(args[1], "--") || len(selected) >= 8 {
-				return nil, nil, "", fmt.Errorf("usage: clai [--skill NAME] [--question|--project|--execute] <request>; at most eight skills")
+				return nil, nil, "", fmt.Errorf("usage: clai [--skill NAME] [--question|--project|--execute|--agent] <request>; at most eight skills")
 			}
 			selected = append(selected, args[1])
 			args = args[2:]
-		case "--question", "--project":
-			if kind == "execute" {
-				return nil, nil, "", fmt.Errorf("--execute cannot be combined with --question or --project")
+		case "--question", "--project", "--execute", "--agent":
+			next := strings.TrimPrefix(args[0], "--")
+			if (kind == "question" && next == "project") || (kind == "project" && next == "question") {
+				next = "project"
+			} else if kind != "" && kind != next {
+				return nil, nil, "", fmt.Errorf("--%s cannot be combined with --%s", kind, next)
 			}
-			if kind != "project" {
-				kind = strings.TrimPrefix(args[0], "--")
-			}
-			args = args[1:]
-		case "--execute":
-			if kind == "question" || kind == "project" {
-				return nil, nil, "", fmt.Errorf("--execute cannot be combined with --question or --project")
-			}
-			kind = "execute"
+			kind = next
 			args = args[1:]
 		case "--":
 			return args[1:], selected, kind, nil

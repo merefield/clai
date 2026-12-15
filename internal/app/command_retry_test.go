@@ -12,6 +12,41 @@ import (
 	"github.com/merefield/clai/internal/ui"
 )
 
+func TestIncompleteOrRoutingRepliesNeverReachExecution(t *testing.T) {
+	incomplete := step("printf unexpected", model.RiskNone)
+	incomplete.FinishReason = "length"
+	invalid := step("if true", model.RiskNone)
+	offer := provider.Response{Text: `{"needs_agent":true,"cmd":"if true","info":"Switch modes","risk":"none","variables":[]}`}
+	for _, tc := range []struct {
+		name      string
+		responses []provider.Response
+		requests  int
+	}{
+		{"initial command", []provider.Response{incomplete}, 1},
+		{"missing command retry", []provider.Response{summary(), incomplete}, 2},
+		{"syntax repair", []provider.Response{invalid, incomplete}, 2},
+		{"agent offer on retry", []provider.Response{summary(), offer, step("printf unexpected", model.RiskNone)}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			a.Config.Set("risk_appetite", "2")
+			client := &fakeClient{responses: tc.responses}
+			a.Client = client
+			r := a.Runner.(*fakeRunner)
+			r.check = func(command string) (string, error) {
+				if command == "if true" {
+					return "syntax error", nil
+				}
+				return "", nil
+			}
+			err := a.Run(t.Context(), []string{"--execute", "check the build"})
+			if err == nil || len(r.calls) != 0 || len(client.requests) != tc.requests || strings.Contains(out.String(), "printf unexpected") {
+				t.Fatalf("unexpected action: err=%v, requests=%d, commands=%v, output=%s", err, len(client.requests), r.calls, out)
+			}
+		})
+	}
+}
+
 func TestActionWithoutCommandRetriesBeforeNormalReview(t *testing.T) {
 	const query = "resolve LoadError Discourse requires libvips for image processing"
 	const diagnostic = "pkg-config --modversion vips"

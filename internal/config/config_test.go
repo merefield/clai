@@ -48,6 +48,31 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	}
 }
 
+func TestAgentAppetiteRequiresExplicitOptIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.cfg")
+	if err := os.WriteFile(path, []byte("key=test\nrisk_appetite=2\nshare_command_results=true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil || cfg.AgentAppetite != 0 || !cfg.AgentAutoOffer {
+		t.Fatalf("legacy settings enabled automatic tasks: %v / %v", cfg, err)
+	}
+	for _, invalid := range []string{"", "-1", "2", "true", "auto"} {
+		cfg.Set("agent_appetite", invalid)
+		if cfg.AgentAppetite != 0 {
+			t.Errorf("unexpected opt-in via %q", invalid)
+		}
+	}
+	cfg.Set("agent_appetite", "1")
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil || reloaded.AgentAppetite != 1 || reloaded.RiskAppetite != 2 || !reloaded.ShareCommandResults {
+		t.Fatalf("agent opt-in altered other policies: %v / %v", reloaded, err)
+	}
+}
+
 func TestMarkdownSettingSupportsExistingConfigsAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.cfg")
 	if err := os.WriteFile(path, []byte("key=test\n"), 0o600); err != nil {
@@ -80,7 +105,7 @@ func TestLocalContextSettingsAreOptionalAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.AgentsEnabled || !cfg.SkillsEnabled || !cfg.ProjectFilesEnabled || cfg.UseTools {
+	if !cfg.AgentsEnabled || !cfg.SkillsEnabled || !cfg.ProjectFilesEnabled || !cfg.AgentAutoOffer || cfg.UseTools {
 		t.Fatal("old configuration needs a migration or enables external tools")
 	}
 	for _, key := range []string{"agents_max_bytes", "agents_file_max_bytes", "skills_max_index_chars", "skills_max_active", "skills_file_max_bytes", "skills_reference_max_bytes"} {
@@ -91,13 +116,14 @@ func TestLocalContextSettingsAreOptionalAndBounded(t *testing.T) {
 	}
 	cfg.Set("agents_enabled", "false")
 	cfg.Set("project_files_enabled", "false")
+	cfg.Set("agent_auto_offer", "false")
 	cfg.Set("skills_enabled", "false")
 	cfg.Set("skills_max_active", "0")
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := Load(path)
-	if err != nil || reloaded.AgentsEnabled || reloaded.ProjectFilesEnabled || reloaded.SkillsEnabled || reloaded.SkillsMaxActive != 0 {
+	if err != nil || reloaded.AgentsEnabled || reloaded.ProjectFilesEnabled || reloaded.AgentAutoOffer || reloaded.SkillsEnabled || reloaded.SkillsMaxActive != 0 {
 		t.Fatalf("local context settings did not persist: %+v, %v", reloaded, err)
 	}
 }

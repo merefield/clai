@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"sort"
@@ -13,6 +14,7 @@ import (
 var (
 	placeholderPattern  = regexp.MustCompile(`\{\{[A-Za-z_][A-Za-z0-9_]*\}\}`)
 	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	emptyObjectPattern  = regexp.MustCompile(`^\{\s*\}$`)
 )
 
 func ParseReply(text string) (model.Reply, error) {
@@ -24,19 +26,31 @@ func ParseReply(text string) (model.Reply, error) {
 		text = strings.TrimSuffix(strings.TrimSpace(text), "```")
 	}
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+	// Duplicate keys must never turn an agent offer into an ordinary
+	// command, or replace a higher risk label with a lower one.
+	if err := jsonv2.Unmarshal([]byte(text), &raw); err != nil {
 		start, end := strings.IndexByte(text, '{'), strings.LastIndexByte(text, '}')
-		if start < 0 || end <= start || json.Unmarshal([]byte(text[start:end+1]), &raw) != nil {
+		if start < 0 || end <= start || jsonv2.Unmarshal([]byte(text[start:end+1]), &raw) != nil {
 			return model.Reply{}, fmt.Errorf("parse structured reply: %w", err)
 		}
 	}
 	normalized := map[string]json.RawMessage{}
 	for key, value := range raw {
-		normalized[strings.Join(strings.Fields(key), "")] = value
+		key = strings.ToLower(strings.Join(strings.Fields(key), ""))
+		if _, exists := normalized[key]; exists {
+			return model.Reply{}, fmt.Errorf("ambiguous reply field %q", key)
+		}
+		normalized[key] = value
+	}
+	// Some models use {} for an empty variable list in a prose answer.
+	// Accept that spelling only for an explicitly empty command. Executable
+	// proposals and the separate agent decoder retain their normal checks.
+	if string(normalized["cmd"]) == `""` && emptyObjectPattern.Match(normalized["variables"]) {
+		delete(normalized, "variables")
 	}
 	b, _ := json.Marshal(normalized)
 	var reply model.Reply
-	if err := json.Unmarshal(b, &reply); err != nil {
+	if err := jsonv2.Unmarshal(b, &reply); err != nil {
 		return model.Reply{}, err
 	}
 	reply.Command = strings.TrimSpace(reply.Command)

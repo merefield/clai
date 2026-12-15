@@ -12,6 +12,31 @@ import (
 	"github.com/merefield/clai/internal/model"
 )
 
+func TestAgentOfferIsOnlyInTheFirstOrdinaryRequestSchema(t *testing.T) {
+	for _, offer := range []bool{true, false} {
+		request := Request{AllowAgentOffer: offer}
+		for _, api := range []string{
+			"https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses",
+			"https://api.anthropic.com/v1/messages", "https://generativelanguage.googleapis.com/v1beta",
+		} {
+			client := New(&config.Config{API: api, JSONMode: true}, nil)
+			payload, _, _, err := client.build(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(payload)
+			// A strict schema must list every property in required too.
+			want := 0
+			if offer {
+				want = 2
+			}
+			if err != nil || strings.Count(string(raw), `"needs_agent"`) != want {
+				t.Fatalf("%s offer=%v: %s (%v)", api, offer, raw, err)
+			}
+		}
+	}
+}
+
 func TestOpenAIPayloadUsesStructuredOutputAndTools(t *testing.T) {
 	cfg := &config.Config{API: "https://API.OPENAI.COM/v1/chat/completions", Model: "gpt-6-luna", Key: "secret", JSONMode: true, Tokens: 500, Temperature: 0.1}
 	client := New(cfg, nil)
@@ -153,6 +178,51 @@ func TestCompleteOpenAIResponsesParsesMessagesAndToolCalls(t *testing.T) {
 	}
 	if request["max_output_tokens"].(float64) != 42 {
 		t.Fatalf("payload = %#v", request)
+	}
+}
+
+func TestIncompleteResponsePreservesStatusWithToolCalls(t *testing.T) {
+	response, err := parseResponses(map[string]any{
+		"status": "incomplete",
+		"output": []any{map[string]any{"type": "function_call", "name": "read_file", "arguments": "{"}},
+	})
+	if err != nil || response.FinishReason != "incomplete" {
+		t.Fatalf("lost incomplete status: %#v, %v", response, err)
+	}
+}
+
+func TestUnfinishedProviderItemsCannotBecomeCompletedActions(t *testing.T) {
+	for _, tc := range []struct{ endpoint, body string }{
+		{"/v1/responses", `{"status":"completed","output":[{"type":"function_call","status":"incomplete","name":"read_file","arguments":"{}"}]}`},
+		{"/v1/responses", `{"output":[{"type":"message","status":"in_progress","content":[{"type":"output_text","text":"partial"}]}]}`},
+		{"/api/chat", `{"done":false,"message":{"content":"partial"}}`},
+	} {
+		client := New(&config.Config{API: "http://local.test" + tc.endpoint}, nil)
+		response, err := client.parse([]byte(tc.body))
+		if err != nil || response.FinishReason != "incomplete" {
+			t.Errorf("unexpected finish status for %s: %+v / %v", tc.body, response, err)
+		}
+	}
+}
+
+func TestRejectDuplicateKeysInObjectResponses(t *testing.T) {
+	client := New(&config.Config{API: "http://local.test/api/chat"}, nil)
+	_, err := client.parse([]byte(`{"done":true,"message":{"content":{"cmd":"printf example","risk":"danger zone","risk":"none"}}}`))
+	if err == nil {
+		t.Fatal("object reply silently replaced its risk label")
+	}
+}
+
+func TestResponsesOnlyReportsLengthForOutputTokenLimit(t *testing.T) {
+	for reason, want := range map[string]string{"max_output_tokens": "length", "content_filter": "incomplete"} {
+		response, err := parseResponses(map[string]any{
+			"status":             "incomplete",
+			"incomplete_details": map[string]any{"reason": reason},
+			"output":             []any{map[string]any{"type": "message"}},
+		})
+		if err != nil || response.FinishReason != want {
+			t.Errorf("reason %q: got %q, %v", reason, response.FinishReason, err)
+		}
 	}
 }
 
@@ -320,6 +390,40 @@ func TestCompleteOllamaUsesNativeOptionsAndParsesToolCalls(t *testing.T) {
 	call := response.ToolCalls[0]
 	if call.ID != "ollama_tool_call_0" || call.Function.Name != "wiki__lookup" || call.Function.Arguments != `{"query":"Ada Lovelace"}` {
 		t.Fatalf("tool call = %#v", call)
+	}
+}
+
+func TestOllamaReplaysNativeToolArgumentsAndNames(t *testing.T) {
+	// Calls without IDs get positional IDs, which can recur in the next round.
+	var messages []model.Message
+	for _, name := range []string{"list_files", "read_file"} {
+		call := model.ToolCall{ID: "ollama_tool_call_0", Type: "function", Function: model.FunctionCall{Name: name, Arguments: `{"path":"docs"}`}}
+		assistant := model.NullMessage("assistant")
+		assistant.ToolCalls = []model.ToolCall{call}
+		result := model.TextMessage("tool", "result for "+name)
+		result.ToolCallID = call.ID
+		messages = append(messages, assistant, result)
+	}
+	cfg := &config.Config{API: "http://localhost:11434/api/chat"}
+	payload := New(cfg, nil).openAIPayload(Request{Messages: messages})
+	raw, err := json.Marshal(payload["messages"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replay []struct {
+		ToolName string `json:"tool_name"`
+		Calls    []struct {
+			Function struct{ Arguments map[string]string }
+		} `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(raw, &replay); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(messages); i += 2 {
+		original := messages[i].ToolCalls[0].Function
+		if len(replay[i].Calls) != 1 || replay[i].Calls[0].Function.Arguments["path"] != "docs" || replay[i+1].ToolName != original.Name || original.Arguments != `{"path":"docs"}` {
+			t.Fatalf("bad native replay or modified history: %s", raw)
+		}
 	}
 }
 
