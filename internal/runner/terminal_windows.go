@@ -7,7 +7,7 @@ import (
 	"golang.org/x/term"
 )
 
-func prepareTerminal(_ *exec.Cmd, input *os.File) (func() error, error) {
+func prepareTerminal(_ *exec.Cmd, input *os.File, _ bool) (func() error, error) {
 	if input == nil || !term.IsTerminal(int(input.Fd())) {
 		return func() error { return nil }, nil
 	}

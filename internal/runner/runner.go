@@ -26,7 +26,12 @@ const truncationMarker = "[earlier output truncated]\n"
 
 type Runner interface {
 	CheckSyntax(context.Context, string) (diagnostic string, err error)
-	Run(context.Context, string, bool) model.CommandResult
+	Run(context.Context, string, RunOptions) model.CommandResult
+}
+
+type RunOptions struct {
+	Edited bool
+	Agent  bool
 }
 
 type Bash struct {
@@ -37,23 +42,20 @@ type Bash struct {
 	Stderr io.Writer
 }
 
-func (r Bash) Run(ctx context.Context, command string, edited bool) model.CommandResult {
+func (r Bash) Run(ctx context.Context, command string, options RunOptions) model.CommandResult {
 	stdout := newTailWriter(MaxCapturedStreamBytes)
 	stderr := newTailWriter(MaxCapturedStreamBytes)
 	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", command)
 	cmd.Env = shellintegration.WithoutHandoffEnvironment(os.Environ())
-	if ctx.Value(agentCommandKey{}) == true {
-		cmd.Env = append(cmd.Env, AgentChildEnv+"=1")
-	}
 	configureCommand(cmd)
 	if r.Stdin != nil {
 		cmd.Stdin = r.Stdin
 	}
 	cmd.Stdout = io.MultiWriter(writerOrDiscard(r.Stdout), stdout)
 	cmd.Stderr = io.MultiWriter(writerOrDiscard(r.Stderr), stderr)
-	restore, err := prepareTerminal(cmd, r.Stdin)
+	restore, err := prepareTerminal(cmd, r.Stdin, options.Agent)
 	if err != nil {
-		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: edited}
+		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited}
 	}
 	err = cmd.Run()
 	// A successful shell can leave a background descendant holding its output
@@ -78,7 +80,7 @@ func (r Bash) Run(ctx context.Context, command string, edited bool) model.Comman
 			}
 		}
 	}
-	return model.CommandResult{Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(), Edited: edited}
+	return model.CommandResult{Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(), Edited: options.Edited}
 }
 
 func TailLines(value string, maximum int) string {

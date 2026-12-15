@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/merefield/clai/internal/app"
+	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/shellintegration"
 )
 
@@ -39,7 +40,8 @@ func newRootCommand(ctx context.Context) *cobra.Command {
   clai copy                     Copy the latest recorded command.
 
 CLAI can offer agent mode for a multi-step request in a terminal.
-It always asks to share results for one task. You can also use
+Set agent_appetite=1 to start it and share task results automatically.
+Command risk and project access checks still apply. You can also use
 clai agent <task> or type /agent <task> at the interactive prompt.
 
 Use --skill NAME to select a local Agent Skill. Inspect context with
@@ -67,6 +69,9 @@ clai context show or clai skills --help without an API key.`,
 				}
 				fmt.Fprintln(command.OutOrStdout(), initialization)
 				return nil
+			}
+			if runner.InsideCLAI() {
+				return errors.New(runner.NestedAgentError)
 			}
 			application, err := app.New(ctx, os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {

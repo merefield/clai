@@ -16,6 +16,15 @@ func (a *Application) checkGeneratedCommand(ctx context.Context, kind, template 
 	if diagnostic == "" {
 		return nil
 	}
+	if kind == "agent" {
+		// A repair asks the provider for a new proposal. Charge it before
+		// making the call, even when the revised syntax is also invalid.
+		task := a.requestContext.agent
+		if task.actions >= maxAgentActions {
+			return errAgentRepairLimit
+		}
+		task.actions++
+	}
 	feedback := diagnostic
 	if template != reply.Command {
 		// Bash can echo source lines in its diagnostic. Keep locally entered

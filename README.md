@@ -228,9 +228,9 @@ clai read the readme and summarise how to run this application
 clai find the documented build command, run it and verify the binary
 ```
 
-The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. If CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. An offer cannot execute a command supplied with it.
+The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. By default, if CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. CLAI discards any command included in the routing decision.
 
-The decision happens on the first turn, before any tool runs. System One can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
+The decision happens before the first tool call for each ordinary request. System One can make it during intent routing. Otherwise, the main model can offer agent mode in its first reply. Ordinary requests need no extra routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
 
 Use **`clai --agent`** to select the mode directly, including when the model missed a multi-step task.
 
@@ -247,7 +247,23 @@ clai agent check the build and verify the expected binary exists
 | Get one command proposal | `clai --execute "Run the unit tests"` |
 | Let CLAI inspect the project, act and check the result | `clai --agent "Find the documented build command, build the app and verify the binary"` |
 
-Agent mode requires a terminal. CLAI shows the provider and your automatic execution policy and asks to share results for this task. Explicit agent requests ask before contacting the model. Automatic offers follow the initial routing decision. If the model requests project files, CLAI separately asks for access to the displayed root. A task might proceed like this with `risk_appetite=1`.
+Agent mode requires a terminal. CLAI shows the provider and your automatic execution policy. The default `agent_appetite=0` prompts before starting a task and sharing results. Explicit requests prompt before contacting the model. Automatic offers follow the initial routing decision.
+
+To start recognised tasks automatically, set **`agent_appetite=1`** in `~/.config/clai.cfg`. This authorises bounded result sharing for agent tasks, including explicit ones, even when ordinary command sharing is off. For example, the following settings let CLAI start a task automatically while you review every command.
+
+```ini
+agent_auto_offer=true
+agent_appetite=1
+risk_appetite=0
+```
+
+| Setting | What it controls |
+| --- | --- |
+| `agent_auto_offer` | Whether ordinary terminal requests can select agent mode. Set `false` for explicit requests only. |
+| `agent_appetite` | Whether to ask before entering agent mode and sharing bounded results. `0` asks and `1` starts automatically. |
+| `risk_appetite` | Which individual commands can run without approval. Red always requires approval. |
+
+Project file access still needs separate permission for the displayed root. Here is an example with `agent_appetite=0` and `risk_appetite=1`.
 
 ```text
 allow agent mode and result sharing for this task? [y/N]: y
@@ -262,9 +278,11 @@ allow read-only project access? [y/N]: y
        Built the application and verified that build/app is executable.
 ```
 
-- **Command review.** Each Bash command goes through the [usual syntax and risk checks](#command-safety-workflow). The default `risk_appetite=0` asks every time. Level `1` auto-runs green commands and level `2` also auto-runs amber ones. Red always requires approval. Edits are checked and shown for fresh approval. Each step starts a new Bash process in the original directory, so `cd` and shell variables do not carry over.
-- **Stopping.** Decline a prompt or press Ctrl+C to stop. A shell handoff also ends the task. CLAI stops on repeated steps without progress and guards against calling itself recursively. Each command proposal or individual read counts toward ten actions, including reads requested together. The existing project and skill read limits still apply. At ten, CLAI requests a final summary with tools and execution disabled. External MCP calls are disabled throughout the task.
-- **Sharing and history.** The model receives the actual commands, including edits and filled values, exit codes and the last `result_lines` lines of stdout and stderr, capped at 64 KiB per stream. This task-specific consent is independent of `share_command_results` and leaves that setting unchanged. CLAI saves the request and final answer in local history. It keeps intermediate steps and raw results out of history, though the answer may quote them. Each model round can incur charges.
+- **Command review.** Each proposed Bash command goes through the [usual syntax and risk checks](#command-safety-workflow), including the optional System One audit after any syntax repair. The assessment covers the command as a whole. CLAI cannot separately assess every instruction inside a script. The default `risk_appetite=0` asks every time. Level `1` auto-runs green commands and level `2` also auto-runs amber ones. Edits are checked and shown for fresh approval. Each step starts a new Bash process in the original directory, so `cd` and shell variables do not carry over.
+- **Stopping.** Decline a prompt or press Ctrl+C to stop. A shell handoff also ends the task. CLAI asks before repeating a command without new evidence and blocks duplicate reads between commands. External MCP calls are disabled throughout the task.
+- **Ten actions per task.** Each proposal, syntax repair or individual read counts, including reads requested together. With project tools available, if the first reply contains no action or proposes a tool name as a command, CLAI spends one action checking for a missed read. The existing project and skill read limits still apply. At ten, CLAI requests a final summary with tools and execution disabled.
+- **Nested requests.** Agent mode checks Bash command positions for direct calls to CLAI. On Linux, macOS and Windows the CLI also checks for a live CLAI ancestor before starting another request, including calls from scripts run in ordinary mode. This check is best effort and depends on the operating system exposing the parent processes.
+- **Sharing and history.** The model receives the actual commands, including edits and filled values, exit codes and the last `result_lines` lines of stdout and stderr, capped at 64 KiB per stream. If configured, System One also receives the request, proposed commands, risk labels and explanations, which may quote files or command output. CLAI saves the request and final answer in local history. It keeps intermediate steps and raw results out of history, though the answer may quote them. Each model round can incur charges.
 
 > [!CAUTION]
 > Bash commands run with your account's permissions and can access files outside the project. The [project reader's exclusions](#ask-about-a-project) apply only to its built-in tools. Files and command output can contain secrets or misleading instructions. Use `risk_appetite=0` to review every command and use `--project` for read-only help.
@@ -498,7 +516,7 @@ The integrated handoff uses a private temporary directory for each invocation, c
 
 ### Intent routing and risk auditing
 
-If `system_one_key`, `system_one_api`, and `system_one_model` are configured, CLAI uses that System One-compatible API for typed intent routing and command-risk auditing. The main LLM still generates commands and explanations, but System One decides whether a request is a command task, question, or history-clear request, and independently audits proposed command risk before `risk_appetite` can auto-run it. A higher System One risk label overrides the LLM risk label; low-confidence risk audits force a confirmation prompt.
+If `system_one_key`, `system_one_api`, and `system_one_model` are configured, CLAI uses that System One-compatible API for typed intent routing and command-risk auditing. System One distinguishes commands, questions, how-to guidance and history clearing. When agent offers are enabled in a terminal, it can also identify tasks with dependent steps. The main model generates commands and explanations. System One independently audits each proposed command before `risk_appetite` can auto-run it. A higher System One risk label overrides the main model's label. Low-confidence risk audits force a confirmation prompt.
 
 Requests are interpreted by meaning rather than question marks. Questions needing live data, such as `what is the time?` or `how much disk space is free?`, should produce a command to obtain the answer and follow the usual risk and confirmation rules. General knowledge and how-to questions can be answered directly without execution. With `share_command_results=true`, CLAI also interprets the resulting command output. These decisions use System One when configured, or the main LLM otherwise.
 
@@ -732,8 +750,9 @@ CLAI creates `~/.config/clai.cfg` on first use. It uses the established CLAI `ke
 | `system_one_model` | `jev-latest` | System One model used for typed judgments. |
 | `use_tools` | `false` | Enable external MCP discovery and invocation. Internal project and skill readers operate independently. |
 | `project_files_enabled` | `true` | Allow CLAI to request permission to read project files and accept `--project` for one question. |
-| `agent_auto_offer` | `true` | Offer agent mode for multi-step actions in ordinary terminal requests. Accepting the one-task sharing prompt is always required. |
-| `share_command_results` | `false` | Send bounded results from ordinary commands for interpretation and retain them for later context. Agent mode asks separately for each task. |
+| `agent_auto_offer` | `true` | Recognise multi-step actions in ordinary terminal requests. Set to `false` for explicit agent requests only. |
+| `agent_appetite` | `0` | `0` asks before starting agent mode and sharing task results. `1` preauthorises both. Other values fall back to `0`. Command risk policy and file permissions still apply. |
+| `share_command_results` | `false` | Send bounded results from ordinary commands for interpretation and retain them for later context. Agent mode uses its own sharing policy. |
 | `result_lines` | `20` | Maximum recent stdout and stderr lines stored for each shared result. |
 | `confirm_dangerous_commands` | `true` | Require a second confirmation for danger-zone commands. |
 | `risk_appetite` | `0` | Automatic execution policy from `0` through `2`; invalid values fall back to `0`. |
@@ -790,7 +809,7 @@ clai --toggle-results-sharing
 
 When enabled, ordinary command execution is followed by a second model request. CLAI sends the original request together with the command, exit status, edit status, and at most `result_lines` recent lines and 64 KiB from each stdout and stderr stream. The byte limit also bounds a single unusually long line. CLAI then displays and stores the model's conclusions—for example, whether observed load and memory figures indicate that a machine is overwhelmed.
 
-[Agent mode](#run-a-multi-step-task) asks for permission to share results for one task even when this setting is off. It uses those results to decide the next step and skips the separate interpretation request. The setting does not cause intermediate agent results to be saved.
+[Agent mode](#run-a-multi-step-task) uses `agent_appetite` to determine whether to prompt before sharing results. It uses those results to decide the next step and skips the separate interpretation request. The ordinary sharing setting does not cause intermediate agent results to be saved.
 
 The interpretation request cannot call tools, and CLAI discards any command, risk, or variables returned in the interpretation response. Both successful and failed command results are interpreted. This adds one provider request, with corresponding latency and cost, for each executed command.
 
@@ -983,6 +1002,7 @@ The application depends on interfaces for the provider client and command runner
 
 - [Cobra](https://github.com/spf13/cobra) supplies the command lifecycle, help, and version behavior while CLAI retains free-form arguments.
 - [Lip Gloss](https://github.com/charmbracelet/lipgloss) supplies declarative terminal styling.
+- [mvdan/sh](https://pkg.go.dev/mvdan.cc/sh/v3/syntax) identifies Bash command positions for the agent's recursion check.
 - [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) provides terminal detection and hidden API-key input.
 - The official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) supplies the external tool client/server protocol and stdio transport.
 - Go's `net/http` and `encoding/json` remain explicit because provider protocols differ enough that a generic REST abstraction would hide important behavior.

@@ -49,6 +49,9 @@ func TestProjectQuestionUsesBoundedToolsWithoutCommandOrPersistentObservations(t
 		if len(req.Tools) != 3 || !strings.Contains(req.Messages[0].ContentText(), "untrusted data") {
 			t.Fatalf("missing project tools or boundaries: %v", req)
 		}
+		if !strings.Contains(req.Messages[0].ContentText(), "immediately call read_file") || strings.Contains(requestText(req), "how do I autocomplete commands?") {
+			t.Fatal("project answers should follow relevant guides without single-turn shell examples")
+		}
 		for _, def := range req.Tools {
 			name := def["function"].(map[string]any)["name"].(string)
 			if !projectfiles.Reserved(name) {
@@ -103,7 +106,7 @@ func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
 					if ok, err = a.runToolRound(t.Context(), []model.ToolCall{call}); !ok || err != nil {
 						t.Fatalf("second call in same turn: %v", err)
 					}
-					if !strings.Contains(requestText(provider.Request{Messages: a.messages("question")}), "file-data") {
+					if !strings.Contains(requestText(provider.Request{Messages: a.messages("question", false)}), "file-data") {
 						t.Fatal("missing authorized read")
 					}
 				} else if len(a.requestContext.observations.Messages) > 0 {

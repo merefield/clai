@@ -15,7 +15,7 @@ type Variable struct {
 
 type Reply struct {
 	// NeedsAgent is only requested on the first round of an ordinary terminal
-	// request. It can trigger a consent prompt, never execution.
+	// request. The routing reply itself is never executed.
 	NeedsAgent bool       `json:"needs_agent,omitempty"`
 	Command    string     `json:"cmd"`
 	Info       string     `json:"info"`

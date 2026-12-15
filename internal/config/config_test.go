@@ -48,6 +48,31 @@ func TestLoadCreatesCompatibleDefaults(t *testing.T) {
 	}
 }
 
+func TestAgentAppetiteRequiresExplicitOptIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.cfg")
+	if err := os.WriteFile(path, []byte("key=test\nrisk_appetite=2\nshare_command_results=true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil || cfg.AgentAppetite != 0 || !cfg.AgentAutoOffer {
+		t.Fatalf("legacy settings enabled automatic tasks: %v / %v", cfg, err)
+	}
+	for _, invalid := range []string{"", "-1", "2", "true", "auto"} {
+		cfg.Set("agent_appetite", invalid)
+		if cfg.AgentAppetite != 0 {
+			t.Errorf("unexpected opt-in via %q", invalid)
+		}
+	}
+	cfg.Set("agent_appetite", "1")
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil || reloaded.AgentAppetite != 1 || reloaded.RiskAppetite != 2 || !reloaded.ShareCommandResults {
+		t.Fatalf("agent opt-in altered other policies: %v / %v", reloaded, err)
+	}
+}
+
 func TestMarkdownSettingSupportsExistingConfigsAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.cfg")
 	if err := os.WriteFile(path, []byte("key=test\n"), 0o600); err != nil {

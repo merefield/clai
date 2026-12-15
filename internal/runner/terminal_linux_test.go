@@ -65,13 +65,21 @@ func TestTerminalHelper(t *testing.T) {
 	if mode == "interrupt" {
 		command = `printf 'CHILD_READY\n'; sleep 30`
 	}
+	agent := strings.HasPrefix(mode, "agent-")
+	if agent {
+		status := strings.TrimPrefix(mode, "agent-")
+		command = fmt.Sprintf(`trap 'exit %s' INT; printf 'CHILD_READY\n'; IFS= read -r answer`, status)
+	}
 	if mode == "eof" {
 		command = `printf 'CHILD_READY\n'; if IFS= read -r answer; then exit 2; fi`
 	}
 	if mode == "start-failure" {
 		t.Setenv("PATH", "")
 	}
-	result := runner.Run(ctx, command, false)
+	result := runner.Run(ctx, command, RunOptions{Agent: agent})
+	if agent && result.ExitCode != 130 {
+		t.Fatalf("lost terminal interrupt: %#v", result)
+	}
 	if (mode == "cancel" || mode == "interrupt" || mode == "start-failure") && result.ExitCode == 0 {
 		t.Fatal("cancelled command succeeded")
 	}
@@ -94,7 +102,7 @@ func TestTerminalHelper(t *testing.T) {
 }
 
 func TestTerminalHandoff(t *testing.T) {
-	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "eof", "start-failure"} {
+	for _, mode := range []string{"reply", "reply-high-fd", "cancel", "interrupt", "agent-0", "agent-2", "eof", "start-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 			if err != nil {
@@ -145,7 +153,7 @@ func TestTerminalHandoff(t *testing.T) {
 					output.WriteByte(b)
 					if !ready && strings.Contains(output.String(), "CHILD_READY\r\n") {
 						ready = true
-						if mode == "interrupt" {
+						if mode == "interrupt" || strings.HasPrefix(mode, "agent-") {
 							master.Write([]byte{3})
 						}
 						if mode == "eof" {

@@ -16,7 +16,7 @@ import (
 
 func TestBashCapturesAndStreamsOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	result := (Bash{Stdout: &stdout, Stderr: &stderr}).Run(context.Background(), `printf out; printf err >&2; exit 7`, false)
+	result := (Bash{Stdout: &stdout, Stderr: &stderr}).Run(context.Background(), `printf out; printf err >&2; exit 7`, RunOptions{})
 	if result.ExitCode != 7 || result.Stdout != "out" || result.Stderr != "err" {
 		t.Fatalf("result = %#v", result)
 	}
@@ -45,7 +45,7 @@ func TestBashSharesRedirectedInputWithoutPromptReadAhead(t *testing.T) {
 			t.Fatalf("confirmation %q: %v", choice, err)
 		}
 	}
-	result := (Bash{Stdin: input}).Run(context.Background(), `IFS= read -r answer; printf '%s' "$answer"`, false)
+	result := (Bash{Stdin: input}).Run(context.Background(), `IFS= read -r answer; printf '%s' "$answer"`, RunOptions{})
 	if result.ExitCode != 0 || result.Stdout != "yes" {
 		t.Fatalf("child input lost: %#v", result)
 	}
@@ -56,7 +56,7 @@ func TestBashSharesRedirectedInputWithoutPromptReadAhead(t *testing.T) {
 }
 
 func TestBashWithoutInputReceivesEOF(t *testing.T) {
-	result := (Bash{}).Run(context.Background(), `if IFS= read -r answer; then exit 2; else printf eof; fi`, false)
+	result := (Bash{}).Run(context.Background(), `if IFS= read -r answer; then exit 2; else printf eof; fi`, RunOptions{})
 	if result.ExitCode != 0 || result.Stdout != "eof" {
 		t.Fatalf("result: %#v", result)
 	}
@@ -66,7 +66,7 @@ func TestBashDoesNotInheritPrivateHandoffPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private-command")
 	t.Setenv(shellintegration.HandoffFileEnv, path)
 	t.Setenv("CLAI_TEST_NORMAL_ENV", "preserved")
-	result := (Bash{}).Run(context.Background(), `printf '%s:%s' "${CLAI_HANDOFF_FILE-unset}" "$CLAI_TEST_NORMAL_ENV"`, false)
+	result := (Bash{}).Run(context.Background(), `printf '%s:%s' "${CLAI_HANDOFF_FILE-unset}" "$CLAI_TEST_NORMAL_ENV"`, RunOptions{})
 	if result.ExitCode != 0 || result.Stdout != "unset:preserved" || os.Getenv(shellintegration.HandoffFileEnv) != path {
 		t.Fatalf("private transport leaked or parent environment changed: %+v", result)
 	}
@@ -81,7 +81,7 @@ func TestTailLines(t *testing.T) {
 
 func TestBashBoundsCapturedOutputWithoutLimitingStream(t *testing.T) {
 	var streamed bytes.Buffer
-	result := (Bash{Stdout: &streamed}).Run(context.Background(), `head -c 400000 /dev/zero | tr '\0' x`, false)
+	result := (Bash{Stdout: &streamed}).Run(context.Background(), `head -c 400000 /dev/zero | tr '\0' x`, RunOptions{})
 	if result.ExitCode != 0 {
 		t.Fatalf("result = %#v", result)
 	}
@@ -119,7 +119,7 @@ func TestTailOutputBoundsAndRepairsInvalidUTF8(t *testing.T) {
 
 func TestBashDoesNotWaitIndefinitelyForBackgroundOutputPipes(t *testing.T) {
 	started := time.Now()
-	result := (Bash{}).Run(context.Background(), `sleep 2 &`, false)
+	result := (Bash{}).Run(context.Background(), `sleep 2 &`, RunOptions{})
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("background command took %s", elapsed)
 	}
@@ -134,7 +134,7 @@ func TestBashCancellationKillsTheCommandGroup(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	command := fmt.Sprintf(`(sleep 1; printf orphaned > %q) & wait`, marker)
-	result := (Bash{}).Run(ctx, command, false)
+	result := (Bash{}).Run(ctx, command, RunOptions{})
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("cancelled command took %s", elapsed)
 	}
@@ -144,16 +144,5 @@ func TestBashCancellationKillsTheCommandGroup(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("cancelled child survived and wrote %s", marker)
-	}
-}
-
-func TestOnlyAgentDescendantsGetRecursionGuard(t *testing.T) {
-	t.Setenv(AgentChildEnv, "")
-	const inspect = `printf '%s' "$CLAI_AGENT_CHILD"`
-	bash := Bash{}
-	child := bash.Run(WithAgentGuard(t.Context()), inspect, false)
-	ordinary := bash.Run(t.Context(), inspect, false)
-	if child.ExitCode != 0 || child.Stdout != "1" || ordinary.ExitCode != 0 || ordinary.Stdout != "" || os.Getenv(AgentChildEnv) != "" {
-		t.Fatalf("unexpected recursion guard: child=%+v ordinary=%+v", child, ordinary)
 	}
 }

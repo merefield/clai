@@ -234,18 +234,73 @@ func TestAgentStopsOnInterruptOrTerminalRequest(t *testing.T) {
 	}
 }
 
-func TestAgentRejectsRepeatedActionsAndRecursion(t *testing.T) {
+func TestAgentRepetitionRequiresEvidenceOrConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands []string
+		input    string
+		runs     int
+		prompts  int
+	}{
+		{"verify after build", []string{"test -x build/app", "make build", "test -x build/app"}, "", 3, 0},
+		{"intentional repeat", []string{"make test", "make test"}, "y\n", 2, 1},
+		{"immediate decline", []string{"date", "date"}, "\n", 1, 1},
+		{"cycle", []string{"date", "ls", "date", "ls"}, "n\n", 3, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, c, r, out := agentFixture(t, tc.input)
+			for _, command := range tc.commands {
+				c.responses = append(c.responses, step(command, model.RiskNone))
+			}
+			c.responses = append(c.responses, summary())
+			if err := runTask(t, a); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.calls) != tc.runs || strings.Count(out.String(), "execute command?") != tc.prompts || strings.Contains(out.String(), "Verified the startup") != (len(tc.commands) == tc.runs) {
+				t.Fatalf("wrong repeat handling: %v / %s", r.calls, out)
+			}
+		})
+	}
+}
+
+func TestAgentSyntaxRepairConsumesAnAction(t *testing.T) {
+	for _, remaining := range []int{1, 2} {
+		a, c, r, out := agentFixture(t, "", step("if true", model.RiskNone))
+		a.requestContext.agent.actions = maxAgentActions - remaining
+		r.check = func(command string) (string, error) {
+			if command == "if true" {
+				return "unexpected EOF", nil
+			}
+			return "", nil
+		}
+		if remaining == 2 {
+			c.responses = append(c.responses, step("printf repaired", model.RiskNone))
+		}
+		c.responses = append(c.responses, summary())
+		if err := runTask(t, a); err != nil {
+			t.Fatal(err)
+		}
+		last := c.requests[len(c.requests)-1]
+		if len(c.requests) != remaining+1 || len(r.calls) != remaining-1 || a.requestContext.agent.actions != maxAgentActions || len(last.Tools) != 0 || !strings.Contains(out.String(), "10-action limit") {
+			t.Fatalf("budget %d: %v / %s", remaining, r.calls, out)
+		}
+		if remaining == 1 && !strings.Contains(requestText(last), "no action left for a repair") {
+			t.Fatal("the summary did not receive the reason the action could not run")
+		}
+	}
+}
+
+func TestAgentRejectsRecursionAndHiddenCommands(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cmds   []string
 		runs   int
 		reason string
 	}{
-		{"immediate", []string{"date", "date"}, 1, "repeating"},
-		{"cycle", []string{"date", "ls", "date"}, 3, "same result"},
 		{"recursive", []string{"clai config --help"}, 0, runner.NestedAgentError},
 		{"nested", []string{"pwd && /usr/local/bin/clai config --help"}, 0, runner.NestedAgentError},
 		{"escape", []string{"printf \x1b[2J"}, 0, "control characters"},
+		{"literal tab", []string{"cat \"data\tbackup\""}, 0, "control characters"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, c, r, _ := agentFixture(t, "")
@@ -257,13 +312,6 @@ func TestAgentRejectsRepeatedActionsAndRecursion(t *testing.T) {
 				t.Fatalf("expected stop for %s, got %v / %v", tc.name, r.calls, err)
 			}
 		})
-	}
-	if invokesCLAI("grep clai README.md") {
-		t.Fatal("blocked reading a word in a file")
-	}
-	t.Setenv(runner.AgentChildEnv, "1")
-	if _, err := New(t.Context(), nil, nil, nil); err == nil || !strings.Contains(err.Error(), runner.NestedAgentError) {
-		t.Fatalf("nested request not blocked: %v", err)
 	}
 }
 
@@ -352,8 +400,65 @@ func TestNoAgentOfferOnRedirectedInputOrCommandRetry(t *testing.T) {
 	}
 }
 
+func TestAgentHandlesOneCompleteJSONFence(t *testing.T) {
+	for _, header := range []string{"```", "```json", "```JSON"} {
+		first := step("make check", model.RiskNone)
+		first.Text = header + "\r\n" + first.Text + "\r\n```\n"
+		a, c, r, _ := agentFixture(t, "", first, summary())
+		if err := runTask(t, a); err != nil || len(c.requests) != 2 || !slices.Equal(r.calls, []string{"make check"}) {
+			t.Fatalf("fenced proposal %q: %v / %v", header, err, r.calls)
+		}
+	}
+}
+
+func TestAgentCanRecoverOneMissedReadWithoutRunningToolNames(t *testing.T) {
+	for _, command := range []string{"", "read_file README.md"} {
+		a, c, r, out := agentFixture(t, "", step(command, model.RiskNone),
+			provider.Response{ToolCalls: []model.ToolCall{projectCall(projectfiles.Read, `{"path":"README.md"}`)}},
+			step("make check", model.RiskNone), summary())
+		c.tools = true
+		contextFile(t, "README.md", "Make target for verification: make check")
+		if err := a.prepareProject("agent", true); err != nil {
+			t.Fatal(err)
+		}
+		defer a.requestContext.Close()
+		if err := runTask(t, a); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.requests) != 4 || !strings.Contains(requestText(c.requests[1]), "No file was read") ||
+			!strings.Contains(requestText(c.requests[2]), "Make target for verification") ||
+			!slices.Equal(r.calls, []string{"make check"}) || a.requestContext.agent.actions != 3 || len(a.History.Messages) != 2 {
+			t.Fatalf("bad recovery: %v / %s", r.calls, out)
+		}
+	}
+}
+
+func TestAgentStopsAfterOneMissedReadRetry(t *testing.T) {
+	for _, cmd := range []string{"", "read_file README.md"} {
+		a, c, r, _ := agentFixture(t, "", step(cmd, model.RiskNone), step(cmd, model.RiskNone))
+		c.tools = true
+		if err := a.prepareProject("agent", true); err != nil {
+			t.Fatal(err)
+		}
+		defer a.requestContext.Close()
+		err := runTask(t, a)
+		if (cmd == "") != (err == nil) || len(c.requests) != 2 || len(r.calls) != 0 {
+			t.Fatalf("unexpected additional actions: %v / %v", err, r.calls)
+		}
+	}
+}
+
 func TestAgentRejectsMalformedResponsesAndExternalTools(t *testing.T) {
 	for i, response := range []provider.Response{
+		{Text: `{"info":"Build verified"}`},
+		{Text: `{"cmd":null,"info":"Done","risk":"none","variables":[]}`},
+		{Text: `{"cmd":"","info":"Done","variables":[]}`},
+		{Text: `{"cmd":"","info":"Done","risk":"none","variables":null}`},
+		{Text: `{"cmd":"","info":"Done","risk":"none","variables":{}}`},
+		{Text: `{"cmd":"exit","info":"Proposed","risk":"none","variables":[],"extra":true}`},
+		{Text: "```json\n" + summary().Text + "\n```\nextra text"},
+		{Text: "```json\n" + summary().Text + "\n```\n```json\n" + summary().Text + "\n```"},
+		{Text: "```json\n" + summary().Text},
 		{Text: `Here is JSON: {"cmd":"touch x","info":"execute","risk":"none","variables":[]}`},
 		{Text: `{"cmd":"echo","cmd":"touch x","info":"proposal","risk":"none","variables":[]}`},
 		{Text: `{"cmd":"touch x","info":"execute","risk":"none","variables":[]}`, FinishReason: "incomplete"},

@@ -7,11 +7,11 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"unicode"
 
 	"github.com/merefield/clai/internal/model"
+	"github.com/merefield/clai/internal/projectfiles"
 	"github.com/merefield/clai/internal/provider"
 	"github.com/merefield/clai/internal/runner"
 )
@@ -19,29 +19,44 @@ import (
 const maxAgentActions = 10
 
 var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sharing and command approvals")
+var errAgentRepairLimit = errors.New("the last proposed command failed its syntax check and could not run because there was no action left for a repair")
 
 // Every native tool call and every Bash proposal costs one action. The final
 // summary has neither tools nor an execution path, even for a malformed reply.
 type agentTask struct {
-	actions     int
-	lastCommand string
-	reads       map[string]bool
-	results     map[[sha256.Size]byte]bool
+	actions int
+	reads   map[string]bool
+	results []agentResult
+}
+
+type agentResult struct {
+	command string
+	digest  [sha256.Size]byte
 }
 
 func newAgentTask() *agentTask {
-	return &agentTask{reads: make(map[string]bool), results: make(map[[sha256.Size]byte]bool)}
+	return &agentTask{reads: make(map[string]bool)}
 }
 
 func (a *Application) canOfferAgent() bool {
 	return a.Config.AgentAutoOffer && a.UI.Interactive()
 }
 
+// Ordinary answer parsing tolerates JSON fragments embedded in prose. A
+// routing signal may start a paid task, so require an unambiguous reply.
+func validAgentOffer(response provider.Response) bool {
+	if len(response.ToolCalls) != 0 || !completedResponse(response.FinishReason) {
+		return false
+	}
+	choice, ok := decodeAgentReply(response.Text)
+	return ok && choice.NeedsAgent
+}
+
 func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, error) {
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
 	}
-	if automatic {
+	if automatic && a.Config.AgentAppetite != 1 {
 		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
 	policy := "confirm every command"
@@ -54,7 +69,11 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	a.UI.Info(fmt.Sprintf("Agent mode · up to %d actions · %s. Commands run as you and can access files outside the project.", maxAgentActions, policy))
 	a.UI.Info(fmt.Sprintf("CLAI will send commands (including edits and filled values), exit codes and bounded output to %s for this task. These may contain secrets. Only your request and the final answer go into local history.", providerHost(a.Config.API)))
 	if a.SystemOne != nil {
-		a.UI.Info(fmt.Sprintf("System One at %s will also receive the request and proposed commands for risk checks.", providerHost(a.Config.SystemOneAPI)))
+		a.UI.Info(fmt.Sprintf("System One at %s will also receive the request, proposed commands, risk labels and explanations for risk checks. Explanations may quote file contents and command output.", providerHost(a.Config.SystemOneAPI)))
+	}
+	if a.Config.AgentAppetite == 1 {
+		a.UI.Info("Starting agent mode with result sharing enabled by agent_appetite=1.")
+		return true, nil
 	}
 	return a.confirmAccess(ctx, "allow agent mode and result sharing for this task? [y/N]: ")
 }
@@ -65,7 +84,6 @@ func (a *Application) startAgent(ctx context.Context, query string) error {
 }
 
 func (a *Application) runAgent(ctx context.Context, query string, task *agentTask) error {
-	ctx = runner.WithAgentGuard(ctx)
 	previousID := ""
 	for task.actions < maxAgentActions {
 		response, err := a.nextResponse(ctx, "agent", provider.Request{Tools: a.toolDefinitions(), PreviousResponseID: previousID})
@@ -92,10 +110,29 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		// previous_response_id is only for immediately following tool results.
 		// After a shell command we replay the request-local transcript instead.
 		previousID = ""
+		// Some tool-capable models announce a read in info or put a tool
+		// name in cmd instead of actually calling it. Give them one chance
+		// to request the read before ending a task with no observations.
+		if task.actions == 0 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
+			task.actions++
+			a.showAgentAction(task.actions)
+			a.UI.Info("No action was taken. Checking once for a missing project read.")
+			if err := a.requestContext.observations.AppendReply(reply); err != nil {
+				return err
+			}
+			a.requestContext.observations.AppendText("user", "No file was read or command run. If you need project evidence, make the native file tool call now without any JSON or commentary. Do not put a tool name in cmd. If the answer is complete, you are blocked or you need clarification, give the final answer with an empty cmd.")
+			continue
+		}
 		if reply.Command == "" {
 			return a.finishAgent(reply.Info)
 		}
+		task.actions++
 		force, err := a.prepareReply(ctx, "agent", query, &reply)
+		if errors.Is(err, errAgentRepairLimit) {
+			a.UI.Info(err.Error())
+			a.requestContext.observations.AppendText("user", err.Error())
+			break
+		}
 		if errors.Is(err, errVariablesCancelled) {
 			a.UI.Cancel()
 			return nil
@@ -106,10 +143,13 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		if reply.Command == "" {
 			return a.finishAgent(reply.Info)
 		}
-		task.actions++
 		a.showAgentAction(task.actions)
 		a.UI.Reply(reply)
-		result, err := a.reviewAndRun(ctx, query, reply, force, task)
+		if task.repeats(reply.Command) {
+			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
+			force = true
+		}
+		result, err := a.reviewAndRun(ctx, query, reply, force)
 		if err != nil || result == nil {
 			return err
 		}
@@ -175,15 +215,42 @@ func agentReply(response provider.Response, allowTools bool) (model.Reply, error
 		}
 		return model.Reply{}, nil
 	}
-	var reply model.Reply
-	err := jsonv2.Unmarshal([]byte(response.Text), &reply, jsonv2.RejectUnknownMembers(true))
-	if err != nil || reply.NeedsAgent || strings.TrimSpace(reply.Info) == "" {
+	reply, ok := decodeAgentReply(response.Text)
+	if !ok || reply.NeedsAgent {
 		return model.Reply{}, errors.New("agent stopped because the provider did not return a complete structured reply")
 	}
 	reply.Command = strings.TrimSpace(reply.Command)
 	reply.Risk = NormalizeRisk(reply.Risk, reply.Command)
 	reply.Variables = normalizeVariables(reply.Variables, reply.Command, reply.Info)
 	return reply, nil
+}
+
+// Accept a single Markdown fence around the entire object. Requiring every
+// field distinguishes a deliberate empty command from a partial reply.
+func decodeAgentReply(text string) (model.Reply, bool) {
+	text = strings.TrimSpace(text)
+	if header, body, found := strings.Cut(text, "\n"); found {
+		header = strings.TrimSpace(header)
+		if header == "```" || strings.EqualFold(header, "```json") {
+			var closed bool
+			text, closed = strings.CutSuffix(body, "\n```")
+			if !closed {
+				return model.Reply{}, false
+			}
+		}
+	}
+	var raw struct {
+		NeedsAgent bool             `json:"needs_agent"`
+		Command    *string          `json:"cmd"`
+		Info       string           `json:"info"`
+		Risk       *string          `json:"risk"`
+		Variables  []model.Variable `json:"variables"`
+	}
+	err := jsonv2.Unmarshal([]byte(text), &raw, jsonv2.RejectUnknownMembers(true))
+	if err != nil || raw.Command == nil || strings.TrimSpace(raw.Info) == "" || raw.Risk == nil || raw.Variables == nil {
+		return model.Reply{}, false
+	}
+	return model.Reply{NeedsAgent: raw.NeedsAgent, Command: *raw.Command, Info: raw.Info, Risk: *raw.Risk, Variables: raw.Variables}, true
 }
 
 func (a *Application) finishAgent(info string) error {
@@ -217,19 +284,24 @@ func (t *agentTask) reserveReads(calls []model.ToolCall) error {
 	return nil
 }
 
-func (t *agentTask) checkCommand(command string) error {
+func namesProjectTool(command string) bool {
+	fields := strings.Fields(command)
+	return len(fields) > 0 && projectfiles.Reserved(fields[0])
+}
+
+func checkAgentCommand(command string) error {
 	// The console strips terminal controls. Never execute text that would
 	// disappear when the user reviews an agent command.
 	for _, r := range command {
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
+		if (unicode.IsControl(r) && r != '\n') || unicode.Is(unicode.Cf, r) {
 			return errors.New("agent command contains hidden control characters")
 		}
 	}
 	if strings.TrimSpace(command) == "" || HasPlaceholders(command) {
 		return errors.New("agent command is empty or contains unresolved placeholders")
 	}
-	if strings.TrimSpace(command) == t.lastCommand {
-		return errors.New("agent stopped before repeating the previous command")
+	if namesProjectTool(command) {
+		return errors.New("project file tools cannot be run as Bash commands")
 	}
 	if invokesCLAI(command) {
 		return errors.New(runner.NestedAgentError)
@@ -237,21 +309,21 @@ func (t *agentTask) checkCommand(command string) error {
 	return nil
 }
 
-// Catch common invocations before execution, including the former recursive
-// 'clai config --help' pattern. A child environment guard also covers scripts.
-func invokesCLAI(command string) bool {
-	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(";&|()\n", r) }) {
-		for _, word := range strings.Fields(part) {
-			name := strings.ToLower(path.Base(strings.Trim(word, "'\"")))
-			switch name {
-			case "clai", "clai.exe":
-				return true
-			case "sudo", "command", "exec", "env":
-				continue
-			}
-			if !strings.Contains(word, "=") && !strings.HasPrefix(word, "-") {
-				break
-			}
+// A changed result or an intervening read is new evidence. Permit verification
+// after a change even if the earlier check also succeeded. Require approval
+// before taking the same next step from the same observation a second time.
+func (t *agentTask) repeats(command string) bool {
+	n := len(t.results)
+	if n == 0 || len(t.reads) != 0 {
+		return false
+	}
+	last := t.results[n-1]
+	if last.command == command {
+		return true
+	}
+	for i := 0; i+1 < n; i++ {
+		if t.results[i].digest == last.digest && t.results[i+1].command == command {
+			return true
 		}
 	}
 	return false
@@ -262,12 +334,7 @@ func (a *Application) observeCommand(task *agentTask, reply model.Reply, result 
 	if err != nil {
 		return err
 	}
-	digest := sha256.Sum256(payload)
-	if task.results[digest] {
-		return errors.New("agent stopped because a command produced the same result again")
-	}
-	task.results[digest] = true
-	task.lastCommand = strings.TrimSpace(result.Command)
+	task.results = append(task.results, agentResult{strings.TrimSpace(result.Command), sha256.Sum256(payload)})
 	clear(task.reads)
 	observations := &a.requestContext.observations
 	if err := observations.AppendReply(reply); err != nil {

@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-func prepareTerminal(cmd *exec.Cmd, input *os.File) (func() error, error) {
+func prepareTerminal(cmd *exec.Cmd, input *os.File, agent bool) (func() error, error) {
 	noop := func() error { return nil }
 	if input == nil || !term.IsTerminal(int(input.Fd())) {
 		return noop, nil
@@ -30,6 +30,14 @@ func prepareTerminal(cmd *exec.Cmd, input *os.File) (func() error, error) {
 	state, err := term.GetState(fd)
 	if err != nil {
 		return nil, fmt.Errorf("read terminal state: %w", err)
+	}
+	if agent {
+		// Only the foreground group gets the terminal's SIGINT. Keep a
+		// supervisor in it so even a program that handles Ctrl+C and exits
+		// successfully cannot advance the task. Pass the original Bash argv
+		// verbatim and skip startup hooks in the supervisor.
+		const supervisor = `trap 'exit 130' INT; "$@"; exit $?`
+		cmd.Args = append([]string{"bash", "--noprofile", "--norc", "-p", "-c", supervisor, "clai", cmd.Path}, cmd.Args[1:]...)
 	}
 	// The child sets its foreground group before exec, avoiding a race where
 	// its first terminal read could receive SIGTTIN.

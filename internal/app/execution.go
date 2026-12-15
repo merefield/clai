@@ -12,7 +12,8 @@ import (
 
 // Both workflows use this gate. A nil result means no command ran, including
 // terminal handoff, refusal and EOF. The caller must not continue a task.
-func (a *Application) reviewAndRun(ctx context.Context, query string, reply model.Reply, forceConfirm bool, agent *agentTask) (*model.CommandResult, error) {
+func (a *Application) reviewAndRun(ctx context.Context, query string, reply model.Reply, forceConfirm bool) (*model.CommandResult, error) {
+	agent := a.requestContext != nil && a.requestContext.agent != nil
 	edited := false
 	for {
 		if err := ctx.Err(); err != nil {
@@ -46,7 +47,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 			}
 			// In a multi-step task an empty edit must never double as
 			// approval of the original command.
-			if agent != nil && value == "" {
+			if agent && value == "" {
 				continue
 			}
 			edited = true
@@ -60,8 +61,8 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 					return nil, fmt.Errorf("edited command has invalid Bash syntax")
 				}
 				reply.Command = value
-				if agent != nil {
-					if err := agent.checkCommand(value); err != nil {
+				if agent {
+					if err := checkAgentCommand(value); err != nil {
 						return nil, err
 					}
 					// A changed command has no fresh provider risk label. Keep
@@ -109,7 +110,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply mode
 		return nil, err
 	}
 	a.UI.BlankLine()
-	result := a.Runner.Run(ctx, reply.Command, edited)
+	result := a.Runner.Run(ctx, reply.Command, runner.RunOptions{Edited: edited, Agent: agent})
 	if result.ExitCode == 0 {
 		a.UI.OK("[ok]")
 	} else {

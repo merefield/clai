@@ -18,6 +18,7 @@ import (
 	"github.com/merefield/clai/internal/mcptools"
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/provider"
+	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/systemone"
 	"github.com/merefield/clai/internal/ui"
 	"github.com/merefield/clai/pkg/tool"
@@ -88,13 +89,13 @@ func testTools(t *testing.T, registered ...tool.Tool) *tool.Registry {
 	return registry
 }
 
-func (f *fakeRunner) Run(_ context.Context, command string, edited bool) model.CommandResult {
+func (f *fakeRunner) Run(_ context.Context, command string, options runner.RunOptions) model.CommandResult {
 	f.calls = append(f.calls, command)
 	if f.output != nil {
 		f.output.WriteString("command result\n")
 	}
 	if len(f.results) == 0 {
-		return model.CommandResult{Command: command, Edited: edited}
+		return model.CommandResult{Command: command, Edited: options.Edited}
 	}
 	result := f.results[0]
 	f.results = f.results[1:]
