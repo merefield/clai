@@ -65,10 +65,13 @@ func decisionError(cfg *config.Config, action string, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
-func decisionLabel(cfg *config.Config) string {
-	api := cfg.SystemOneAPI
+func decisionHost(cfg *config.Config) string {
 	if cfg.DecisionProvider == "openai" {
-		api = systemone.OpenAIEndpoint
+		return providerHost(systemone.OpenAIEndpoint)
 	}
-	return decisionName(cfg) + " · " + providerHost(api)
+	return providerHost(cfg.SystemOneAPI)
+}
+
+func decisionLabel(cfg *config.Config) string {
+	return decisionName(cfg) + " · " + decisionHost(cfg)
 }

@@ -28,7 +28,7 @@ func TestOpenAIDecisionsReviewAgentEditsAndTheExactCheck(t *testing.T) {
 			a.Client = &fakeClient{responses: []provider.Response{step("pwd", model.RiskNone), summary()}}
 			calls := useDecisions(t, a, decisionGreen, decisionGreen, tc.verdict)
 			master := useTestTerminal(t, a, out)
-			if _, err := master.WriteString("y\ne\nprintf edited\ny\n" + tc.input); err != nil {
+			if _, err := master.WriteString("?\ny\ne\nprintf edited\ny\n" + tc.input); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -41,7 +41,8 @@ func TestOpenAIDecisionsReviewAgentEditsAndTheExactCheck(t *testing.T) {
 			log := out.String()
 			notice, consent := strings.Index(log, "OpenAI Decisions receives the check"), strings.Index(log, "allow agent mode")
 			if (err == nil) != tc.passed || ctx.Err() != nil || notice < 0 || notice >= consent ||
-				!strings.Contains(log, "OpenAI Decisions · api.openai.com") || strings.Contains(log, "System One") ||
+				!strings.Contains(log, "Results → api.openai.com · Risk review → OpenAI Decisions") || strings.Contains(log, "System One") ||
+				!strings.Contains(log, "Your check requires separate approval") || strings.Count(log, "allow agent mode") != 2 ||
 				strings.Contains(log, "run verification?") != tc.prompted || !slices.Equal(*calls, []string{"pwd", "printf edited", exactCheck}) ||
 				!slices.Equal(a.Runner.(*fakeRunner).calls, want) {
 				t.Fatalf("error %v, decisions %v, output %s", err, *calls, log)

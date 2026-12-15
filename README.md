@@ -254,7 +254,7 @@ clai read the readme and summarise how to run this application
 clai find the documented build command, run it and verify the binary
 ```
 
-The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. By default, if CLAI recognises the dependent steps, it asks `allow agent mode and result sharing for this task? [y/N]`. Type `y` to begin or press Enter to cancel. CLAI discards any command included in the routing decision.
+The first request is a read-only question. CLAI can ask to read the project and follow links to other files. The second asks CLAI to take action. If CLAI recognises the dependent steps, it suggests agent mode and discards any command included in the routing decision.
 
 CLAI decides whether to offer agent mode before the first tool call for each ordinary request. By default, the main model can offer it in its first reply without an extra API call. If you enable a [decision provider](#intent-routing-and-risk-auditing), it makes that choice in a separate routing call. Explicit modes, redirected input and follow-up tool results cannot trigger the offer. Set `agent_auto_offer=false` to disable suggestions.
 
@@ -273,14 +273,19 @@ clai agent check the build and verify the expected binary exists
 | Get one command proposal | `clai --execute "Run the unit tests"` |
 | Let CLAI inspect the project, act and check the result | `clai --agent "Find the documented build command, build the app and verify the binary"` |
 
-Agent mode requires a terminal. CLAI shows where it will send results and which commands may run automatically. The default `agent_appetite=0` asks for permission first. Setting `agent_appetite=1` authorises starting the task and sharing results, even when ordinary command sharing is off. Your [command risk policy](#command-safety-workflow) still applies.
-
-The project reader asks separately for permission to share files under the displayed root. In this example, `risk_appetite=1` lets CLAI run the read-only version check automatically after you approve the build.
+Agent mode requires a terminal. Each task starts with a compact summary of its action limit, command policy and where results go. If you enable a risk reviewer, CLAI shows its name and any separate destination. For example, with `risk_appetite=1` and OpenAI Decisions enabled, an explicit agent request starts like this.
 
 ```text
-  › allow agent mode and result sharing for this task? [y/N]: y
+  ▌ Agent mode · up to 10 actions · auto-run green
+    Results → api.openai.com · Risk review → OpenAI Decisions
+
+  › allow agent mode and result sharing? [y/N/?]: y
   › allow read-only project access? [y/N]: y
 ```
+
+**Type `?` and press Enter** at the agent prompt to see what commands can access, what each provider receives and what goes into history. CLAI then asks again. Only `y` or `yes` starts the task. Press Enter to cancel.
+
+The default `agent_appetite=0` asks before starting. With `agent_appetite=1`, CLAI shows the compact summary and starts automatically, sharing results even when ordinary command sharing is off. Your [command risk policy](#command-safety-workflow) still applies. Project reads and an optional [final check](#verify-an-agent-task-with-your-own-command) need separate approval.
 
 ![CLAI reads README.md, asks before running make build, checks the executable's version and gives startup instructions.](docs/assets/agent-terminal.png)
 

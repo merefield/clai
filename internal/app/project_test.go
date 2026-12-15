@@ -127,7 +127,7 @@ func TestTruncatedProjectSummaryRetriesOnceWithoutActions(t *testing.T) {
 }
 
 func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
-	for _, answer := range []string{"", "\n", "no\n", "yeah\n", "y\n", "yes\n"} {
+	for _, answer := range []string{"", "\n", "no\n", "?\n", "yeah\n", "ye\u017f\n", "y\n", "yes\n"} {
 		t.Run("answer="+strings.TrimSpace(answer), func(t *testing.T) {
 			a, out, root := contextFixture(t)
 			contextFile(t, filepath.Join(root, "README.md"), "file-data")

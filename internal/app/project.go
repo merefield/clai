@@ -115,7 +115,7 @@ func (a *Application) authorizeProject(ctx context.Context) (bool, error) {
 		if a.requestContext.agent != nil {
 			a.UI.Info("These files can inform subsequent agent commands under your risk policy.")
 		}
-		if ok, err := a.confirmAccess(ctx, "allow read-only project access? [y/N]: "); !ok {
+		if ok, err := a.confirmAccess(ctx, "allow read-only project access? [y/N]: ", nil); !ok {
 			return false, err
 		}
 	}

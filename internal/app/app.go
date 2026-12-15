@@ -342,16 +342,22 @@ func (a *Application) clearHistory() error {
 }
 
 // Sharing data with a provider requires an explicit affirmative answer.
-func (a *Application) confirmAccess(ctx context.Context, label string) (bool, error) {
-	answer, err := a.UI.PromptContext(ctx, label)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
-	}
-	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+func (a *Application) confirmAccess(ctx context.Context, label string, showDetails func()) (bool, error) {
+	for {
+		answer, err := a.UI.ChoiceContext(ctx, label)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if answer == "?" && showDetails != nil {
+			showDetails()
+			continue
+		}
+		if answer == "y" {
+			return true, nil
+		}
 		a.UI.Cancel()
 		return false, nil
 	}
-	return true, nil
 }
 
 func (a *Application) process(ctx context.Context, query, requestedKind string) error {

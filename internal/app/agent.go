@@ -81,11 +81,46 @@ func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bo
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
 	}
-	if opts.kind == "" && a.Config.AgentAppetite != 1 {
+	a.showAgentSummary(opts)
+	if a.Config.AgentAppetite == 1 {
+		return true, nil
+	}
+	return a.confirmAccess(ctx, "allow agent mode and result sharing? [y/N/?]: ", func() {
+		a.showAgentDetails(opts)
+	})
+}
+
+func (a *Application) showAgentSummary(opts requestOptions) {
+	title := "Agent mode"
+	if a.Config.AgentAppetite == 1 {
+		title += " · auto-start"
+	} else if opts.kind == "" {
+		title += " suggested"
+	}
+	host := providerHost(a.Config.API)
+	body := "Results → " + host
+	if a.SystemOne != nil {
+		body += " · Risk review → " + decisionName(a.Config)
+		if reviewer := decisionHost(a.Config); !strings.EqualFold(host, reviewer) {
+			body += " (" + reviewer + ")"
+		}
+	}
+	if opts.check != nil {
+		if a.SystemOne != nil {
+			body += "\n" + decisionName(a.Config) + " receives the check before you approve it separately."
+		} else {
+			body += "\nThe final check requires separate approval."
+		}
+	}
+	policy := strings.TrimSuffix(commandPolicy(a.Config.RiskAppetite), " commands")
+	a.UI.Notice(fmt.Sprintf("%s · up to %s · %s", title, actionCount(a.Config.AgentMaxActions), policy), body)
+}
+
+func (a *Application) showAgentDetails(opts requestOptions) {
+	if opts.kind == "" {
 		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
-	a.UI.Notice(fmt.Sprintf("Agent mode · up to %s · %s", actionCount(a.Config.AgentMaxActions), commandPolicy(a.Config.RiskAppetite)),
-		"Commands run as you and can access files outside the project.")
+	a.UI.Notice("Command access", "Commands run as you and can access files outside the project.")
 	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
 		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")
 	if a.SystemOne != nil {
@@ -99,11 +134,6 @@ func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bo
 		}
 		a.UI.Notice("Final check", detail)
 	}
-	if a.Config.AgentAppetite == 1 {
-		a.UI.Info("Starting agent mode with result sharing enabled by agent_appetite=1.")
-		return true, nil
-	}
-	return a.confirmAccess(ctx, "allow agent mode and result sharing for this task? [y/N]: ")
 }
 
 func (a *Application) startAgent(ctx context.Context, query string, check *agentCheck) error {

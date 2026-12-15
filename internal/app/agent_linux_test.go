@@ -86,7 +86,7 @@ func TestAutomaticAgentOfferNeedsConsentAndStartsFresh(t *testing.T) {
 				}
 			}
 			decline := strings.HasSuffix(name, "decline")
-			input := "\n"
+			input := "?\n\n"
 			if !decline {
 				input = "y\ny\n"
 				client.responses = append(client.responses,
@@ -101,8 +101,10 @@ func TestAutomaticAgentOfferNeedsConsentAndStartsFresh(t *testing.T) {
 			if err := a.Run(ctx, strings.Fields(agentGoal)); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Count(out.String(), "allow agent mode") != 1 || !strings.Contains(out.String(), "may need several steps") || strings.Contains(out.String(), "must-never-run") {
-				t.Fatalf("unexpected agent offer or execution: %s", out)
+			log := out.String()
+			if strings.Count(log, "Agent mode suggested") != 1 || strings.Contains(log, "may need several steps") != decline ||
+				strings.Contains(log, "must-never-run") {
+				t.Fatalf("unexpected agent offer or execution: %s", log)
 			}
 			if routeCalls == 1 {
 				first := client.requests[0]
@@ -166,15 +168,16 @@ func TestAgentAppetiteSkipsOnlyTaskConsent(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := out.String()
-			for _, want := range []string{"agent_appetite=1", "allow read-only project access?", "execute command?", "[cancel]"} {
+			for _, want := range []string{"Agent mode · auto-start", "Results → api.openai.com", "allow read-only project access?", "execute command?", "[cancel]"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("missing %q in %s", want, got)
 				}
 			}
-			if mode == "system one" && !strings.Contains(got, "Explanations may quote file contents and command output") {
+			if mode == "system one" && !strings.Contains(got, "Risk review → System One (api.typesafe.ai)") {
 				t.Error("missing System One disclosure")
 			}
-			if strings.Contains(got, "allow agent mode") || len(a.Runner.(*fakeRunner).calls) != 0 || a.Config.ShareCommandResults {
+			if strings.Contains(got, "allow agent mode") || strings.Contains(got, "Commands run as you") ||
+				len(a.Runner.(*fakeRunner).calls) != 0 || a.Config.ShareCommandResults {
 				t.Fatalf("opt-in changed another gate: %s", out)
 			}
 		})
@@ -325,6 +328,57 @@ func TestAgentEntryPointsAndOneTurnScope(t *testing.T) {
 	}
 }
 
+func TestAgentConsentDetailsAreLocalAndRequireAnAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, input          string
+		expansions, requests int
+	}{
+		{"compact", "n\n", 0, 0},
+		{"repeat then default", "?\n?\n\n", 2, 0},
+		{"pasted command", "?\nyarn test\n", 1, 0},
+		{"lookalike yes", "?\nye\u017f\n", 1, 0},
+		{"EOF after details", "?\n\x04", 1, 0},
+		{"explicit yes", "?\nYES\n", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, _ := contextFixture(t)
+			a.Config.Set("api", "https://main.example/private-path?token=private-token")
+			a.Config.Set("system_one_api", "https://review.example:8443/v1?access=private-key")
+			a.Config.Set("risk_appetite", "1")
+			audit := &fakeSystemOne{}
+			a.SystemOne = audit
+			client := &fakeClient{responses: []provider.Response{summary()}}
+			a.Client = client
+			master := useTestTerminal(t, a, out)
+			if _, err := master.WriteString(tc.input); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if err := a.Run(ctx, []string{"agent", agentGoal}); err != nil {
+				t.Fatal(err)
+			}
+			log := out.String()
+			const prompt = "allow agent mode and result sharing? [y/N/?]"
+			before, _, _ := strings.Cut(log, prompt)
+			const summaryText = "Agent mode · up to 10 actions · auto-run green\n" +
+				"  Results → main.example · Risk review → System One (review.example:8443)"
+			if strings.Count(log, prompt) != 1+tc.expansions || strings.Contains(log, "private-") || strings.TrimSpace(before) != summaryText {
+				t.Fatalf("unexpected agent summary or prompt count: %s", log)
+			}
+			for _, detail := range []string{"Commands run as you", "edits and filled values", "local history", "Explanations may quote file contents"} {
+				if strings.Count(log, detail) != tc.expansions {
+					t.Fatalf("wrong number of disclosures for %q: %s", detail, log)
+				}
+			}
+			if len(client.requests) != tc.requests || (tc.requests == 0 && len(a.History.Messages) != 0) ||
+				len(audit.intentRequests)+len(audit.riskRequests)+len(a.Runner.(*fakeRunner).calls) != 0 {
+				t.Fatal("help incorrectly started a request or changed consent")
+			}
+		})
+	}
+}
+
 func TestAgentRefusalStopsBeforeSharing(t *testing.T) {
 	for _, project := range []bool{false, true} {
 		a, out, _ := contextFixture(t)
@@ -350,11 +404,14 @@ func TestAgentRefusalStopsBeforeSharing(t *testing.T) {
 
 func TestAgentInterruptAtConsentEndsRequest(t *testing.T) {
 	a, out, _ := contextFixture(t)
-	useTestTerminal(t, a, out)
+	master := useTestTerminal(t, a, out)
+	if _, err := master.WriteString("?\n"); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	err := a.Run(ctx, []string{"--agent", agentGoal})
-	if !errors.Is(err, context.DeadlineExceeded) || len(a.Client.(*fakeClient).requests) != 0 || !strings.Contains(out.String(), "allow agent mode") {
+	if !errors.Is(err, context.DeadlineExceeded) || len(a.Client.(*fakeClient).requests) != 0 || strings.Count(out.String(), "allow agent mode") != 2 {
 		t.Fatalf("consent interrupted: %v / %s", err, out)
 	}
 }
