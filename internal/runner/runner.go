@@ -88,28 +88,28 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 		err = errors.Join(err, restoreErr)
 		_, _ = stderr.Write([]byte(restoreErr.Error()))
 	}
-	interrupted := errors.Is(err, errInterrupted)
-	exitCode := 0
+	result := model.CommandResult{Command: command, Edited: options.Edited}
 	if err != nil {
 		var exit *exec.ExitError
-		if interrupted {
-			exitCode = 130
-		} else if errors.As(err, &exit) {
-			exitCode = exit.ExitCode()
-		} else {
-			exitCode = 1
+		switch {
+		case errors.Is(err, errInterrupted):
+			result.ExitCode, result.Interrupted = 130, true
+		case errors.As(err, &exit):
+			result.ExitCode = exit.ExitCode()
+			result.Interrupted = result.ExitCode < 0
+		default:
+			result.ExitCode = 1
+			if cmd.Process == nil {
+				result.StartError = err
+			} else {
+				result.RunError = err
+			}
 			if stderr.Len() == 0 {
 				_, _ = stderr.Write([]byte(err.Error()))
 			}
 		}
 	}
-	result := model.CommandResult{
-		Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(),
-		Edited: options.Edited, Interrupted: interrupted || exitCode < 0,
-	}
-	if cmd.Process == nil && !interrupted {
-		result.StartError = err
-	}
+	result.Stdout, result.Stderr = stdout.String(), stderr.String()
 	return result
 }
 

@@ -27,7 +27,7 @@ func TestLaunchFailureIsDistinctFromExitOneAndStaysLocal(t *testing.T) {
 		t.Fatalf("missing shell did not report a start failure: %+v", missing)
 	}
 	data, err := json.Marshal(missing)
-	if err != nil || bytes.Contains(data, []byte("StartError")) || bytes.Contains(data, []byte("Interrupted")) {
+	if err != nil || bytes.Contains(data, []byte("StartError")) || bytes.Contains(data, []byte("RunError")) || bytes.Contains(data, []byte("Interrupted")) {
 		t.Fatalf("unexpected wire format: %s / %v", data, err)
 	}
 }

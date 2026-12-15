@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/merefield/clai/internal/model"
+	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/shellintegration"
 	"github.com/merefield/clai/internal/systemone"
 )
@@ -197,6 +198,22 @@ func TestCheckStopsAfterOneResultAndKeepsOutputPrivate(t *testing.T) {
 				t.Fatalf("unexpected retry or history: %s", history)
 			}
 		})
+	}
+}
+
+func TestCheckOutputErrorIsNotAShellExitCode(t *testing.T) {
+	a, _, _, out := agentFixture(t, "")
+	f, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	result := (runner.Bash{Stdout: f}).Run(t.Context(), "printf ok; exit 0", runner.RunOptions{Agent: true})
+	check := &agentCheck{result: &result}
+	if check.report(a.UI, nil) == nil || !strings.Contains(out.String(), "Could not complete") || strings.Contains(out.String(), "(exit ") {
+		t.Fatalf("reported an invented exit status for an output failure: %s", out)
 	}
 }
 

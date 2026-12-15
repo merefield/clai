@@ -104,6 +104,8 @@ func (c *agentCheck) report(console *ui.Console, err error) error {
 		console.Error("Verification · Interrupted")
 	case r.StartError != nil:
 		console.Error("Verification · Could not start — " + r.StartError.Error())
+	case r.RunError != nil:
+		console.Error("Verification · Could not complete — " + r.RunError.Error())
 	case r.ExitCode != 0:
 		console.Error(fmt.Sprintf("Verification · Failed (exit %d)", r.ExitCode))
 	default:

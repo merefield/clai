@@ -308,6 +308,7 @@ CLAI prints the last line from the actual result, even if the agent reports succ
 | **Failed (exit N)** | Bash ran the check and returned a non-zero status. |
 | **Not run** | You declined, handed off to your shell or the task stopped before verification, including at the action limit. |
 | **Interrupted** or **Could not start** | CLAI could not obtain a completed result. |
+| **Could not complete** | A local error occurred after launch, such as a failed output stream. The command may have run. |
 
 With `--check`, status `0` means the check passed. A failed or unverified task returns `1`. A [shell handoff](#commands-that-need-a-full-terminal) still queues the command for review, but the Bash and zsh integrations return `1` so a following `&&` command cannot run on the strength of an unverified task. Refresh older shell integrations after upgrading. A failed check ends the task immediately. CLAI does not ask the model to interpret it, retry it or make further changes.
 
