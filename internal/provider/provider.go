@@ -391,7 +391,9 @@ func parseResponses(raw map[string]any) (Response, error) {
 		}
 	}
 	finish := stringField(raw, "status")
-	if len(calls) > 0 {
+	// Preserve an incomplete or failed status even if the response contains
+	// partial tool calls. Agent mode checks it before requesting file access.
+	if len(calls) > 0 && (finish == "" || finish == "completed") {
 		finish = "tool_calls"
 	}
 	return Response{ID: stringField(raw, "id"), Text: text.String(), FinishReason: finish, ToolCalls: calls}, nil

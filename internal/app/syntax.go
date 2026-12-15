@@ -30,7 +30,7 @@ func (a *Application) checkGeneratedCommand(ctx context.Context, kind, template 
 		a.UI.Error(diagnostic)
 		return fmt.Errorf("could not repair the generated command: %w", err)
 	}
-	if err := a.resolveVariables(&repaired); err != nil {
+	if err := a.resolveVariables(ctx, &repaired); err != nil {
 		return fmt.Errorf("prepare syntax repair: %w", err)
 	}
 	if HasPlaceholders(repaired.Command) || HasPlaceholders(repaired.Info) {

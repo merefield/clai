@@ -19,7 +19,7 @@ func (a *Application) offerTerminal(ctx context.Context, command string, failed 
 		a.UI.Info("The command may have partially completed. Review it before running it again; CLAI will not retry it automatically.")
 	}
 	for {
-		choice, err := a.UI.Choice("return to your shell with this command? [c/t/N] (c: copy and exit, t: hand off): ")
+		choice, err := a.UI.ChoiceContext(ctx, "return to your shell with this command? [c/t/N] (c: copy and exit, t: hand off): ")
 		if errors.Is(err, io.EOF) {
 			return a.displayTerminalCommand(command)
 		}

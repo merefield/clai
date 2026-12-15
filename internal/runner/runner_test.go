@@ -146,3 +146,14 @@ func TestBashCancellationKillsTheCommandGroup(t *testing.T) {
 		t.Fatalf("cancelled child survived and wrote %s", marker)
 	}
 }
+
+func TestOnlyAgentDescendantsGetRecursionGuard(t *testing.T) {
+	t.Setenv(AgentChildEnv, "")
+	const inspect = `printf '%s' "$CLAI_AGENT_CHILD"`
+	bash := Bash{}
+	child := bash.Run(WithAgentGuard(t.Context()), inspect, false)
+	ordinary := bash.Run(t.Context(), inspect, false)
+	if child.ExitCode != 0 || child.Stdout != "1" || ordinary.ExitCode != 0 || ordinary.Stdout != "" || os.Getenv(AgentChildEnv) != "" {
+		t.Fatalf("unexpected recursion guard: child=%+v ordinary=%+v", child, ordinary)
+	}
+}

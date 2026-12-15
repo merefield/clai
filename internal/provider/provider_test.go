@@ -156,6 +156,16 @@ func TestCompleteOpenAIResponsesParsesMessagesAndToolCalls(t *testing.T) {
 	}
 }
 
+func TestIncompleteResponsePreservesStatusWithToolCalls(t *testing.T) {
+	response, err := parseResponses(map[string]any{
+		"status": "incomplete",
+		"output": []any{map[string]any{"type": "function_call", "name": "read_file", "arguments": "{"}},
+	})
+	if err != nil || response.FinishReason != "incomplete" {
+		t.Fatalf("lost incomplete status: %#v, %v", response, err)
+	}
+}
+
 func TestCompleteGenericOpenAICompatible(t *testing.T) {
 	var request map[string]any
 	httpClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

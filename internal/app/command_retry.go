@@ -39,5 +39,10 @@ func (a *Application) requestCommandRetry(ctx context.Context, kind, feedback st
 	if len(response.ToolCalls) > 0 || response.FinishReason == "tool_calls" {
 		return "", fmt.Errorf("provider requested a tool during command retry")
 	}
+	if kind == "agent" {
+		if _, err := agentReply(response, false); err != nil {
+			return "", err
+		}
+	}
 	return response.Text, nil
 }

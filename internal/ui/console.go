@@ -133,7 +133,40 @@ func (c *Console) Reply(reply model.Reply) {
 }
 
 func (c *Console) Prompt(label string) (string, error) {
+	return c.PromptContext(context.Background(), label)
+}
+
+// PromptContext lets an interrupt end the CLI while it is waiting for input.
+// A canceled console is terminal: the caller must exit without reading again.
+func (c *Console) PromptContext(ctx context.Context, label string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	fmt.Fprintf(c.Out, "\n  %s", safeTerminalText(label))
+	if !c.interactive || ctx.Done() == nil {
+		return c.readLine()
+	}
+	type input struct {
+		line string
+		err  error
+	}
+	done := make(chan input, 1)
+	go func() {
+		line, err := c.readLine()
+		done <- input{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case answer := <-done:
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return answer.line, answer.err
+	}
+}
+
+func (c *Console) readLine() (string, error) {
 	line, err := c.reader.ReadString('\n')
 	if err != nil && err != io.EOF {
 		return "", err
@@ -158,7 +191,11 @@ func (c *Console) Secret(label string) (string, error) {
 }
 
 func (c *Console) Choice(label string) (string, error) {
-	value, err := c.Prompt(label)
+	return c.ChoiceContext(context.Background(), label)
+}
+
+func (c *Console) ChoiceContext(ctx context.Context, label string) (string, error) {
+	value, err := c.PromptContext(ctx, label)
 	if value == "" {
 		return "", err
 	}

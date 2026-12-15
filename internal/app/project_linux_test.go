@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,31 +17,37 @@ import (
 	"github.com/merefield/clai/internal/ui"
 )
 
+func useTestTerminal(t *testing.T, a *Application, out io.Writer) *os.File {
+	t.Helper()
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := os.NewFile(uintptr(fd), "project-pty")
+	t.Cleanup(func() { master.Close() })
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	number, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { slave.Close() })
+	a.UI = ui.New(slave, out, out, true)
+	return master
+}
+
 // A terminal matters here. A pipe containing "y" must never opt users in.
 func TestTerminalProjectQuestion(t *testing.T) {
 	for _, mode := range []string{"auto", "routed", "question", "decline"} {
 		t.Run(mode, func(t *testing.T) {
 			a, out, root := contextFixture(t)
 			contextFile(t, filepath.Join(root, "README.md"), "Run make serve to start the app.")
-			fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			master := os.NewFile(uintptr(fd), "project-pty")
-			defer master.Close()
-			if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-				t.Fatal(err)
-			}
-			number, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
-			if err != nil {
-				t.Fatal(err)
-			}
-			slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|unix.O_NOCTTY, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer slave.Close()
-			a.UI = ui.New(slave, out, out, true)
+			master := useTestTerminal(t, a, out)
 			a.Config.Set("risk_appetite", "2")
 			a.Config.Set("use_tools", "true")
 			a.Tools = testTools(t, fakeTool{})

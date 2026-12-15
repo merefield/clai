@@ -5,13 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"path/filepath"
-	"strings"
 
 	"github.com/merefield/clai/internal/guidance"
-	"github.com/merefield/clai/internal/history"
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/projectfiles"
 	"github.com/merefield/clai/internal/skills"
@@ -26,13 +23,14 @@ type projectAccess struct {
 	only     bool
 	opened   bool
 	observed bool
-	// Even call arguments may contain snippets from an earlier read. Keep the
-	// entire exchange out of persistent history, including on cancellation.
-	observations history.Store
 }
 
 func (r *requestContext) projectOnly() bool {
-	return r != nil && r.project != nil && r.project.only
+	return r != nil && r.agent == nil && r.project != nil && r.project.only
+}
+
+func (r *requestContext) internalOnly() bool {
+	return r != nil && (r.agent != nil || r.projectOnly())
 }
 
 func (a *Application) prepareProject(kind string, explicit bool) error {
@@ -43,7 +41,7 @@ func (a *Application) prepareProject(kind string, explicit bool) error {
 		if !a.Client.SupportsTools() {
 			return errors.New("this provider does not support project file tools")
 		}
-	} else if (kind != "auto" && kind != "question") || !a.Config.ProjectFilesEnabled || !a.UI.Interactive() || !a.Client.SupportsTools() {
+	} else if (kind != "auto" && kind != "question" && kind != "agent") || !a.Config.ProjectFilesEnabled || !a.UI.Interactive() || !a.Client.SupportsTools() {
 		return nil
 	}
 	p := &projectAccess{only: explicit}
@@ -56,7 +54,14 @@ func (a *Application) prepareProject(kind string, explicit bool) error {
 	return nil
 }
 
-func (a *Application) authorizeProject() (bool, error) {
+func providerHost(api string) string {
+	if endpoint, err := url.Parse(api); err == nil && endpoint.Host != "" {
+		return endpoint.Host
+	}
+	return "your provider"
+}
+
+func (a *Application) authorizeProject(ctx context.Context) (bool, error) {
 	if a.requestContext == nil || a.requestContext.project == nil {
 		return false, errors.New("project tools are unavailable for this request")
 	}
@@ -79,18 +84,12 @@ func (a *Application) authorizeProject() (bool, error) {
 		return false, err
 	}
 	if !p.only {
-		host := "your provider"
-		if endpoint, err := url.Parse(a.Config.API); err == nil && endpoint.Host != "" {
-			host = endpoint.Host
+		a.UI.Info(fmt.Sprintf("CLAI can list, search and read files under %q and send excerpts to %s for this request. Files may contain sensitive data.", root, providerHost(a.Config.API)))
+		if a.requestContext.agent != nil {
+			a.UI.Info("These files can inform subsequent agent commands under your risk policy.")
 		}
-		a.UI.Info(fmt.Sprintf("CLAI can list, search and read files under %q and send excerpts to %s for this request. Files may contain sensitive data.", root, host))
-		answer, err := a.UI.Prompt("allow read-only project access? [y/N]: ")
-		if err != nil && !errors.Is(err, io.EOF) {
+		if ok, err := a.confirmAccess(ctx, "allow read-only project access? [y/N]: "); !ok {
 			return false, err
-		}
-		if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
-			a.UI.Cancel()
-			return false, nil
 		}
 	}
 	p.opened, p.only = true, true
@@ -114,26 +113,30 @@ func (a *Application) runToolRound(ctx context.Context, calls []model.ToolCall) 
 			external = true
 		}
 	}
-	if project > 0 || snapshot.projectOnly() {
+	if project > 0 || snapshot.internalOnly() {
 		if external {
-			return false, errors.New("cannot combine project reading and external tools")
+			return false, errors.New("cannot combine project reading or agent mode with external tools")
 		}
 		if project > 0 {
 			if snapshot.project != nil && project > snapshot.project.reader.Remaining() {
 				return false, errors.New("project file call limit exceeded")
 			}
-			if ok, err := a.authorizeProject(); !ok {
+			if ok, err := a.authorizeProject(ctx); !ok {
 				return false, err
 			}
 		}
-		store = &snapshot.project.observations
+		store = &snapshot.observations
 	}
 	start := len(store.Messages)
 	store.AppendToolCalls(calls)
-	for _, call := range calls {
+	for index, call := range calls {
 		if err := ctx.Err(); err != nil {
 			store.Messages = store.Messages[:start]
 			return false, err
+		}
+		if snapshot.agent != nil {
+			// The agent reserves every call in a batch before the first read.
+			a.showAgentAction(snapshot.agent.actions - len(calls) + index + 1)
 		}
 		output, toolErr := a.runTool(ctx, call)
 		if toolErr != nil {
@@ -148,7 +151,7 @@ func (a *Application) runToolRound(ctx context.Context, calls []model.ToolCall) 
 }
 
 func (a *Application) runProjectTool(ctx context.Context, call model.ToolCall) (string, error) {
-	if !a.requestContext.projectOnly() || !a.requestContext.project.opened {
+	if !a.requestContext.internalOnly() || a.requestContext.project == nil || !a.requestContext.project.opened {
 		return "", errors.New("project access was not authorized")
 	}
 	name, args := call.Function.Name, call.Function.Arguments

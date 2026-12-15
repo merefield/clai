@@ -40,6 +40,9 @@ type Application struct {
 }
 
 func New(_ context.Context, in io.Reader, out, errOut io.Writer) (*Application, error) {
+	if os.Getenv(runner.AgentChildEnv) != "" {
+		return nil, errors.New(runner.NestedAgentError)
+	}
 	configPath, err := config.DefaultPath()
 	if err != nil {
 		return nil, err
@@ -107,6 +110,9 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 		}
 	}
 	if requestedKind != "" && strings.TrimSpace(strings.Join(args, " ")) == "" {
+		if requestedKind == "agent" {
+			return fmt.Errorf("usage: clai --agent <task> or clai agent <task>")
+		}
 		if requestedKind == "project" {
 			return fmt.Errorf("usage: clai --project <question>")
 		}
@@ -114,6 +120,10 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 			return fmt.Errorf("usage: clai --execute <request>")
 		}
 		return fmt.Errorf("usage: clai --question <question>")
+	}
+	// Refuse redirected agent requests before setup can consume piped input.
+	if requestedKind == "agent" && !a.UI.Interactive() {
+		return errAgentTerminal
 	}
 	if a.Config.Key == "" {
 		if err := a.setup(ctx); err != nil {
@@ -131,9 +141,9 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 		return err
 	}
 	a.UI.Title(CurrentVersion(), a.Tools.Names())
-	a.UI.Info(`Hi! Ask a terminal question or give me a task. Type "exit" when done.`)
+	a.UI.Info(`Hi! Ask a terminal question or give me a task. Use "/agent <task>" for one multi-step task. Type "exit" when done.`)
 	for {
-		query, err := a.UI.Prompt("CLAI> ")
+		query, err := a.UI.PromptContext(ctx, "CLAI> ")
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
@@ -165,8 +175,17 @@ func (a *Application) Run(ctx context.Context, args []string) error {
 			}
 			continue
 		}
-		if err := a.process(ctx, query, ""); err != nil {
-			if errors.Is(err, ErrShellHandoff) {
+		kind := ""
+		if strings.Fields(query)[0] == "/agent" {
+			query = strings.TrimSpace(strings.TrimPrefix(query, "/agent"))
+			if query == "" {
+				a.UI.Error("usage: /agent <task>")
+				continue
+			}
+			kind = "agent"
+		}
+		if err := a.process(ctx, query, kind); err != nil {
+			if errors.Is(err, ErrShellHandoff) || ctx.Err() != nil {
 				return err
 			}
 			a.UI.Error(err.Error())
@@ -301,6 +320,19 @@ func (a *Application) clearHistory() error {
 	return nil
 }
 
+// Sharing data with a provider requires an explicit affirmative answer.
+func (a *Application) confirmAccess(ctx context.Context, label string) (bool, error) {
+	answer, err := a.UI.PromptContext(ctx, label)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		a.UI.Cancel()
+		return false, nil
+	}
+	return true, nil
+}
+
 func (a *Application) process(ctx context.Context, query, requestedKind string) error {
 	explicitProject := requestedKind == "project"
 	if explicitProject {
@@ -313,8 +345,13 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 	if kind == "clear_history" {
 		return a.clearHistory()
 	}
+	if kind == "agent" {
+		if ok, err := a.confirmAgent(ctx); !ok {
+			return err
+		}
+	}
 	allowTools := kind != "how_to"
-	if allowTools && !explicitProject {
+	if allowTools && !explicitProject && kind != "agent" {
 		if err := a.ensureToolsLoaded(ctx); err != nil {
 			return err
 		}
@@ -339,6 +376,10 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		return err
 	}
 	a.History.AppendText("user", query)
+	if kind == "agent" {
+		snapshot.agent = newAgentTask()
+		return a.runAgent(ctx, query, snapshot.agent)
+	}
 	previousResponseID := ""
 	for round := 0; round < 9; round++ {
 		if snapshot.projectOnly() {
@@ -348,10 +389,7 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		if allowTools {
 			definitions = a.toolDefinitions()
 		}
-		messages := a.messages(kind)
-		stop := a.UI.Spinner(ctx, "Thinking...")
-		response, err := a.Client.Complete(ctx, provider.Request{Messages: messages, Tools: definitions, PreviousResponseID: previousResponseID})
-		stop()
+		response, err := a.nextResponse(ctx, kind, definitions, previousResponseID)
 		if err != nil {
 			return err
 		}
@@ -393,21 +431,11 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 			reply.Risk = model.RiskNone
 			reply.Variables = []model.Variable{}
 		}
-		template := reply.Command
-		if err := a.resolveVariables(&reply); err != nil {
+		forceConfirm, err := a.prepareReply(ctx, kind, query, &reply)
+		if errors.Is(err, errVariablesCancelled) {
 			a.UI.Cancel()
 			return nil
-		}
-		if kind != "how_to" && (HasPlaceholders(reply.Command) || HasPlaceholders(reply.Info)) {
-			reply = model.Reply{Info: "CLAI returned unresolved placeholders. Rephrase the request or specify missing values.", Risk: model.RiskNone, Variables: []model.Variable{}}
-		}
-		if reply.Command != "" {
-			if err := a.checkGeneratedCommand(ctx, kind, template, &reply); err != nil {
-				return err
-			}
-		}
-		forceConfirm, err := a.auditRisk(ctx, query, &reply)
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
 		if err := a.History.AppendReply(reply); err != nil {
@@ -424,6 +452,15 @@ func (a *Application) process(ctx context.Context, query, requestedKind string) 
 		return a.confirmAndRun(ctx, query, reply, forceConfirm)
 	}
 	return fmt.Errorf("tool-call limit exceeded")
+}
+
+func (a *Application) nextResponse(ctx context.Context, kind string, tools []model.ToolDefinition, previousID string) (provider.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return provider.Response{}, err
+	}
+	stop := a.UI.Spinner(ctx, "Thinking...")
+	defer stop()
+	return a.Client.Complete(ctx, provider.Request{Messages: a.messages(kind), Tools: tools, PreviousResponseID: previousID})
 }
 
 func (a *Application) routeIntent(ctx context.Context, query, requestedKind string) (string, error) {
@@ -549,12 +586,18 @@ func (a *Application) messages(kind string) []model.Message {
 	if a.requestContext.projectOnly() {
 		capability = "Answer this project question using only the available read-only tools. Shell execution and external tools are disabled."
 	}
+	if kind == "agent" || kind == "agent_summary" {
+		capability = "External tools are disabled. Only the listed read-only tools are available."
+	}
 	system := systemPrompt(a.Config.Path, a.History.Path, capability) + " " + queryGuidance(kind, configuredQuery(a.Config, kind))
 	if (kind == "auto" || kind == "question") && a.requestContext != nil && a.requestContext.project != nil {
 		system += " " + projectGuidance
 		if a.requestContext.project.reader.Remaining() == 0 {
 			system += " File call limit reached. Answer using the evidence already supplied."
 		}
+	}
+	if kind == "agent" && a.requestContext != nil && a.requestContext.agent != nil {
+		system += fmt.Sprintf(" %d actions remaining. Each individual tool call or command costs one action.", maxAgentActions-a.requestContext.agent.actions)
 	}
 	local := a.requestContext.message(kind)
 	if local != "" {
@@ -570,8 +613,8 @@ func (a *Application) messages(kind string) []model.Message {
 		}
 	}
 	messages = append(messages, a.History.Messages...)
-	if a.requestContext.projectOnly() {
-		messages = append(messages, a.requestContext.project.observations.Messages...)
+	if a.requestContext.internalOnly() {
+		messages = append(messages, a.requestContext.observations.Messages...)
 	}
 	return messages
 }
@@ -582,7 +625,7 @@ func configuredQuery(cfg *config.Config, kind string) string {
 		return cfg.QuestionQuery
 	case "error":
 		return cfg.ErrorQuery
-	case "result":
+	case "result", "agent", "agent_summary":
 		return ""
 	default:
 		return cfg.ExecQuery
@@ -600,7 +643,7 @@ func (a *Application) toolDefinitions() []model.ToolDefinition {
 			definitions = append(definitions, p.tools.Definitions()...)
 		}
 	}
-	if a.Config.UseTools && !a.requestContext.projectOnly() {
+	if a.Config.UseTools && !a.requestContext.internalOnly() {
 		for _, definition := range a.Tools.Definitions() {
 			function, _ := definition["function"].(map[string]any)
 			name, _ := function["name"].(string)
@@ -619,8 +662,8 @@ func (a *Application) runTool(ctx context.Context, call model.ToolCall) (string,
 	if projectfiles.Reserved(call.Function.Name) {
 		return a.runProjectTool(ctx, call)
 	}
-	if a.requestContext.projectOnly() {
-		return "", fmt.Errorf("external tools are unavailable during project reading")
+	if a.requestContext.internalOnly() {
+		return "", fmt.Errorf("external tools are unavailable for this request")
 	}
 	if !a.Config.UseTools {
 		return "", fmt.Errorf("external tools are disabled by use_tools=false")
@@ -633,14 +676,40 @@ func (a *Application) runTool(ctx context.Context, call model.ToolCall) (string,
 	return result, nil
 }
 
-func (a *Application) resolveVariables(reply *model.Reply) error {
+var errVariablesCancelled = errors.New("variable collection cancelled")
+
+func (a *Application) prepareReply(ctx context.Context, kind, query string, reply *model.Reply) (bool, error) {
+	template := reply.Command
+	if err := a.resolveVariables(ctx, reply); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, errVariablesCancelled
+	}
+	if kind != "how_to" && (HasPlaceholders(reply.Command) || HasPlaceholders(reply.Info)) {
+		*reply = model.Reply{Info: "CLAI returned unresolved placeholders. Rephrase the request or specify missing values.", Risk: model.RiskNone, Variables: []model.Variable{}}
+	}
+	if reply.Command != "" {
+		if err := a.checkGeneratedCommand(ctx, kind, template, reply); err != nil {
+			return false, err
+		}
+		if kind == "agent" {
+			if err := a.requestContext.agent.checkCommand(reply.Command); err != nil {
+				return false, err
+			}
+		}
+	}
+	return a.auditRisk(ctx, query, reply)
+}
+
+func (a *Application) resolveVariables(ctx context.Context, reply *model.Reply) error {
 	for _, variable := range reply.Variables {
-		value, err := a.UI.Prompt(variable.Prompt + ": ")
+		value, err := a.UI.PromptContext(ctx, variable.Prompt+": ")
 		if err != nil {
 			return err
 		}
 		if value == "" {
-			return errors.New("variable collection cancelled")
+			return errVariablesCancelled
 		}
 		command, info, err := ResolveVariable(reply.Command, reply.Info, variable.Name, value)
 		if err != nil {
@@ -653,82 +722,23 @@ func (a *Application) resolveVariables(reply *model.Reply) error {
 }
 
 func (a *Application) confirmAndRun(ctx context.Context, originalQuery string, reply model.Reply, forceConfirm bool) error {
-	command := reply.Command
-	edited := false
-	if runner.TerminalCommand(command) {
-		return a.offerTerminal(ctx, command, false)
+	result, err := a.reviewAndRun(ctx, originalQuery, reply, forceConfirm, nil)
+	if err != nil || result == nil {
+		return err
 	}
-	if forceConfirm || RequiresConfirmation(reply.Risk, a.Config.RiskAppetite) {
-		choice, err := a.commandChoice(ctx, "execute command? [y/e/c/t/N] (c: copy, t: return to shell): ", command)
-		if errors.Is(err, io.EOF) {
-			a.UI.Cancel()
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch choice {
-		case "t":
-			return a.handoffCommand(command)
-		case "e":
-			value, err := a.UI.Prompt("edit command [" + command + "]: ")
-			if errors.Is(err, io.EOF) {
-				a.UI.Cancel()
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if value != "" {
-				diagnostic, err := a.Runner.CheckSyntax(ctx, value)
-				if err != nil {
-					return fmt.Errorf("check edited command syntax: %w", err)
-				}
-				if diagnostic != "" {
-					a.UI.Error(diagnostic)
-					return fmt.Errorf("edited command has invalid Bash syntax")
-				}
-				command = value
-				if a.History != nil {
-					a.History.RecordCommand(command)
-				}
-			}
-			edited = true
-		case "y":
-		default:
-			a.UI.Cancel()
-			return nil
-		}
-		if (reply.Risk == model.RiskDanger || (forceConfirm && edited)) && a.Config.ConfirmDangerousCommands {
-			confirm, err := a.commandChoice(ctx, "danger zone command, are you sure? [y/c/N] (c: copy): ", command)
-			if errors.Is(err, io.EOF) {
-				a.UI.Cancel()
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if confirm != "y" {
-				a.UI.Cancel()
-				return nil
-			}
-		}
-	}
-	if runner.TerminalCommand(command) {
-		return a.offerTerminal(ctx, command, false)
-	}
-	a.UI.BlankLine()
-	result := a.Runner.Run(ctx, command, edited)
+	return a.handleCommandResult(ctx, originalQuery, *result)
+}
+
+func (a *Application) boundedResult(result model.CommandResult) model.CommandResult {
+	result.Stdout = runner.TailOutput(result.Stdout, a.Config.ResultLines, runner.MaxSharedStreamBytes)
+	result.Stderr = runner.TailOutput(result.Stderr, a.Config.ResultLines, runner.MaxSharedStreamBytes)
+	return result
+}
+
+func (a *Application) handleCommandResult(ctx context.Context, originalQuery string, result model.CommandResult) error {
 	terminalFailure := runner.TerminalFailure(result)
-	if result.ExitCode == 0 {
-		a.UI.OK("[ok]")
-	} else {
-		a.UI.Error("[error]")
-	}
 	if a.Config.ShareCommandResults {
-		stored := result
-		stored.Stdout = runner.TailOutput(stored.Stdout, a.Config.ResultLines, runner.MaxSharedStreamBytes)
-		stored.Stderr = runner.TailOutput(stored.Stderr, a.Config.ResultLines, runner.MaxSharedStreamBytes)
+		stored := a.boundedResult(result)
 		if err := a.History.AppendCommandResult(stored); err != nil {
 			return err
 		}
@@ -739,7 +749,7 @@ func (a *Application) confirmAndRun(ctx context.Context, originalQuery string, r
 		}
 	}
 	if terminalFailure {
-		return a.offerTerminal(ctx, command, true)
+		return a.offerTerminal(ctx, result.Command, true)
 	}
 	if result.ExitCode == 0 {
 		return nil
@@ -756,7 +766,7 @@ func (a *Application) confirmAndRun(ctx context.Context, originalQuery string, r
 			return err
 		}
 		if choice == "y" {
-			query := fmt.Sprintf("You executed %q. Which returned error %q.", command, strings.TrimSpace(result.Stderr))
+			query := fmt.Sprintf("You executed %q. Which returned error %q.", result.Command, strings.TrimSpace(result.Stderr))
 			return a.process(ctx, query, "error")
 		}
 	}

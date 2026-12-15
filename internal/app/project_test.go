@@ -106,7 +106,7 @@ func TestProjectAccessRequiresAgreementForEachRequest(t *testing.T) {
 					if !strings.Contains(requestText(provider.Request{Messages: a.messages("question")}), "file-data") {
 						t.Fatal("missing authorized read")
 					}
-				} else if len(p.observations.Messages) > 0 {
+				} else if len(a.requestContext.observations.Messages) > 0 {
 					t.Fatal("declined sharing still read files")
 				}
 				a.requestContext.Close()

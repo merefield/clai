@@ -42,6 +42,9 @@ func (r Bash) Run(ctx context.Context, command string, edited bool) model.Comman
 	stderr := newTailWriter(MaxCapturedStreamBytes)
 	cmd := exec.CommandContext(ctx, "bash", "-o", "errexit", "-o", "pipefail", "-c", command)
 	cmd.Env = shellintegration.WithoutHandoffEnvironment(os.Environ())
+	if ctx.Value(agentCommandKey{}) == true {
+		cmd.Env = append(cmd.Env, AgentChildEnv+"=1")
+	}
 	configureCommand(cmd)
 	if r.Stdin != nil {
 		cmd.Stdin = r.Stdin
