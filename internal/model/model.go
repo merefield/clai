@@ -69,6 +69,10 @@ type CommandResult struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	Edited   bool   `json:"edited"`
+	// Local only. A launch failure and a terminal interrupt can otherwise
+	// look like ordinary exits with status 1 and 130 respectively.
+	StartError  error `json:"-"`
+	Interrupted bool  `json:"-"`
 }
 
 type ToolDefinition map[string]any

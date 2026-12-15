@@ -20,11 +20,12 @@ var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sha
 var errAgentRepairLimit = errors.New("the last proposed command failed its syntax check and could not run because there was no action left for a repair")
 var errProjectToolCommand = errors.New("project file tools cannot be run as Bash commands")
 
-// Every native tool call and every Bash proposal costs one action. The final
-// summary has neither tools nor an execution path, even for a malformed reply.
+// Every native tool call and every Bash proposal costs one action. The forced
+// summary at the limit has no execution path, including the optional check.
 type agentTask struct {
 	limit      int
 	actions    int
+	check      *agentCheck
 	reads      map[string]bool
 	results    []agentResult
 	unregister func()
@@ -64,11 +65,11 @@ func validAgentOffer(response provider.Response) bool {
 	return ok && choice.NeedsAgent
 }
 
-func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, error) {
+func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bool, error) {
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
 	}
-	if automatic && a.Config.AgentAppetite != 1 {
+	if opts.kind == "" && a.Config.AgentAppetite != 1 {
 		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
 	policy := "confirm every command"
@@ -86,6 +87,13 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 		a.UI.Notice("System One · "+providerHost(a.Config.SystemOneAPI),
 			"Risk checks send the request, proposed commands, risk labels and explanations. Explanations may quote file contents and command output.")
 	}
+	if opts.check != nil {
+		detail := "Your check requires separate approval. CLAI keeps it and its output out of the main model and history."
+		if a.SystemOne != nil {
+			detail += " System One receives the check for risk review before approval."
+		}
+		a.UI.Notice("Final check", detail)
+	}
 	if a.Config.AgentAppetite == 1 {
 		a.UI.Info("Starting agent mode with result sharing enabled by agent_appetite=1.")
 		return true, nil
@@ -93,8 +101,9 @@ func (a *Application) confirmAgent(ctx context.Context, automatic bool) (bool, e
 	return a.confirmAccess(ctx, "allow agent mode and result sharing for this task? [y/N]: ")
 }
 
-func (a *Application) startAgent(ctx context.Context, query string) error {
+func (a *Application) startAgent(ctx context.Context, query string, check *agentCheck) error {
 	a.requestContext.agent = newAgentTask(a.Config.AgentMaxActions)
+	a.requestContext.agent.check = check
 	return a.runAgent(ctx, query, a.requestContext.agent)
 }
 
@@ -133,8 +142,8 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 		previousID = ""
 		// Some tool-capable models announce a read in info or put a tool
 		// name in cmd instead of actually calling it. Give them one chance
-		// to request the read before ending a task with no observations.
-		if task.actions == 0 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
+		// to request the read when there is room for the retry and a read.
+		if task.actions == 0 && task.remaining() > 1 && a.requestContext.project != nil && (reply.Command == "" || namesProjectTool(reply.Command)) {
 			task.actions++
 			a.UI.Action(task.actionLabel(task.actions), "No action was taken. Checking once for a missing project read.")
 			if err := a.requestContext.observations.AppendReply(reply); err != nil {
@@ -144,7 +153,12 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 			continue
 		}
 		if reply.Command == "" {
-			return a.finishAgent(reply.Info)
+			// A forced summary at the action limit and local preparation
+			// failures are stops, not a normal end of the agent's work.
+			if err := a.finishAgent(reply.Info); err != nil || task.check == nil {
+				return err
+			}
+			return a.runAgentCheck(ctx, query, task.check)
 		}
 		task.actions++
 		force, err := a.prepareReply(ctx, "agent", query, &reply)
@@ -168,7 +182,7 @@ func (a *Application) runAgent(ctx context.Context, query string, task *agentTas
 			a.UI.Info("This step repeats earlier work. Confirm to run it again or press Enter to stop.")
 			force = true
 		}
-		result, err := a.reviewAndRun(ctx, query, &reply, force)
+		result, err := a.reviewAndRun(ctx, query, &reply, commandReview{forceConfirm: force})
 		if err != nil || result == nil {
 			return err
 		}

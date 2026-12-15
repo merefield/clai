@@ -452,12 +452,12 @@ func TestAgentOptionBoundaries(t *testing.T) {
 	if err := a.Run(t.Context(), []string{"agent", "show files"}); !errors.Is(err, errAgentTerminal) || strings.Contains(out.String(), "API key:") {
 		t.Fatalf("piped agent request entered setup: %v / %s", err, out)
 	}
-	args, selected, kind, err := parseRequestOptions([]string{"agent", "--skill", "demo", "review", "docs"})
-	if err != nil || kind != "agent" || !slices.Equal(selected, []string{"demo"}) || !slices.Equal(args, []string{"review", "docs"}) {
-		t.Fatalf("parse %v %v %s %v", args, selected, kind, err)
+	args, opts, err := parseRequestOptions([]string{"agent", "--skill", "demo", "review", "docs"})
+	if err != nil || opts.kind != "agent" || !slices.Equal(opts.skills, []string{"demo"}) || !slices.Equal(args, []string{"review", "docs"}) {
+		t.Fatalf("parse %v %v %v", args, opts, err)
 	}
-	args, _, kind, err = parseRequestOptions([]string{"--", "agent", "questions"})
-	if err != nil || kind != "" || !slices.Equal(args, []string{"agent", "questions"}) {
+	args, opts, err = parseRequestOptions([]string{"--", "agent", "questions"})
+	if err != nil || opts.kind != "" || !slices.Equal(args, []string{"agent", "questions"}) {
 		t.Fatal("literal agent prompt incorrectly selected agent mode")
 	}
 }

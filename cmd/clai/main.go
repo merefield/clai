@@ -22,6 +22,9 @@ func main() {
 		if errors.Is(err, app.ErrShellHandoff) {
 			os.Exit(shellintegration.HandoffExitCode)
 		}
+		if errors.Is(err, app.ErrVerification) {
+			os.Exit(1)
+		}
 		fmt.Fprintln(os.Stderr, "ERROR:", err)
 		os.Exit(1)
 	}
@@ -37,6 +40,8 @@ func newRootCommand(ctx context.Context) *cobra.Command {
   clai --project <question>     Allow read-only project searches and share excerpts.
   clai --execute <request>      Propose one command under your risk policy.
   clai --agent <task>           Work through one task under your risk policy.
+  clai --agent --check '<command>' <task>
+                                Offer to verify the result once with Bash.
   clai copy                     Copy the latest recorded command.
 
 CLAI can offer agent mode for a multi-step request in a terminal.

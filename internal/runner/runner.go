@@ -75,7 +75,7 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 	}
 	restore, err := prepareTerminal(cmd, r.Stdin)
 	if err != nil {
-		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited}
+		return model.CommandResult{Command: command, ExitCode: 1, Stderr: err.Error(), Edited: options.Edited, StartError: err}
 	}
 	err = runPrepared(cmd, options.Agent)
 	// A successful shell can leave a background descendant holding its output
@@ -88,10 +88,11 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 		err = errors.Join(err, restoreErr)
 		_, _ = stderr.Write([]byte(restoreErr.Error()))
 	}
+	interrupted := errors.Is(err, errInterrupted)
 	exitCode := 0
 	if err != nil {
 		var exit *exec.ExitError
-		if errors.Is(err, errInterrupted) {
+		if interrupted {
 			exitCode = 130
 		} else if errors.As(err, &exit) {
 			exitCode = exit.ExitCode()
@@ -102,7 +103,14 @@ func (r Bash) Run(ctx context.Context, command string, options RunOptions) model
 			}
 		}
 	}
-	return model.CommandResult{Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(), Edited: options.Edited}
+	result := model.CommandResult{
+		Command: command, ExitCode: exitCode, Stdout: stdout.String(), Stderr: stderr.String(),
+		Edited: options.Edited, Interrupted: interrupted || exitCode < 0,
+	}
+	if cmd.Process == nil && !interrupted {
+		result.StartError = err
+	}
+	return result
 }
 
 func TailLines(value string, maximum int) string {

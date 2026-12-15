@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,23 @@ import (
 	"github.com/merefield/clai/internal/shellintegration"
 	"github.com/merefield/clai/internal/ui"
 )
+
+func TestLaunchFailureIsDistinctFromExitOneAndStaysLocal(t *testing.T) {
+	r := Bash{}
+	failed := r.Run(t.Context(), "exit 1", RunOptions{Agent: true})
+	if failed.ExitCode != 1 || failed.StartError != nil {
+		t.Fatalf("an ordinary failed check looked like a launch failure: %+v", failed)
+	}
+	t.Setenv("PATH", t.TempDir())
+	missing := r.Run(t.Context(), "true", RunOptions{Agent: true})
+	if missing.StartError == nil || missing.ExitCode == 0 {
+		t.Fatalf("missing shell did not report a start failure: %+v", missing)
+	}
+	data, err := json.Marshal(missing)
+	if err != nil || bytes.Contains(data, []byte("StartError")) || bytes.Contains(data, []byte("Interrupted")) {
+		t.Fatalf("unexpected wire format: %s / %v", data, err)
+	}
+}
 
 func TestBashCapturesAndStreamsOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
