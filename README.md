@@ -283,6 +283,8 @@ clai agent --check 'test -x ./bin/app' 'Build the application'
 
 Supply one Bash command as a quoted argument before the task. Run either form from a terminal. The flag is available on these two command lines only. Automatic agent offers and the interactive `/agent` prompt do not set a check.
 
+Run the check in the foreground. Bash can return zero after starting a background job even if that job later fails. CLAI rejects comment-only checks and obvious trailing background jobs such as `go test ./... &`. If you need a background job, finish with `wait "$!"` to return its exit status. For a script, make sure the script itself returns the status you want to test.
+
 CLAI checks the Bash syntax locally before starting work. After a normal agent summary, it shows your exact command for approval. Press `y` to run it once in the original working directory, `c` to copy it or Enter to decline. You can also use `t` to return to your shell. CLAI offers no edits or automatic repairs for this command.
 
 The check is separate from the agent's actions and always requires your approval. Without a risk auditor, the [red-command safeguards](#agent-mode-safeguards) apply, so the default prompts look like this.

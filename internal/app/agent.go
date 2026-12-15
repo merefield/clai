@@ -14,6 +14,7 @@ import (
 	"github.com/merefield/clai/internal/projectfiles"
 	"github.com/merefield/clai/internal/provider"
 	"github.com/merefield/clai/internal/runner"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 var errAgentTerminal = errors.New("agent mode requires a terminal to confirm sharing and command approvals")
@@ -320,24 +321,30 @@ func namesProjectTool(command string) bool {
 	return projectfiles.Reserved(name)
 }
 
-func checkAgentCommand(command string) error {
+func checkAgentCommand(command string) (*syntax.File, error) {
 	// The console strips terminal controls. Never execute text that would
 	// disappear when the user reviews an agent command.
 	for _, r := range command {
 		if (unicode.IsControl(r) && r != '\n') || unicode.Is(unicode.Cf, r) {
-			return errors.New("agent command contains hidden control characters")
+			return nil, errors.New("agent command contains hidden control characters")
 		}
 	}
 	if strings.TrimSpace(command) == "" || HasPlaceholders(command) {
-		return errors.New("agent command is empty or contains unresolved placeholders")
+		return nil, errors.New("agent command is empty or contains unresolved placeholders")
 	}
 	if namesProjectTool(command) {
-		return errProjectToolCommand
+		return nil, errProjectToolCommand
 	}
-	if invokesCLAI(command) {
-		return errors.New(runner.NestedAgentError)
+	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		// Bash -n remains the syntax authority, including for syntax this
+		// parser does not recognise. The live recursion guard still applies.
+		return nil, nil
 	}
-	return nil
+	if invokesCLAI(tree) {
+		return nil, errors.New(runner.NestedAgentError)
+	}
+	return tree, nil
 }
 
 // A changed result or an intervening read is new evidence. Permit verification

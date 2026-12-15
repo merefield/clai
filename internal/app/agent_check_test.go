@@ -71,6 +71,30 @@ func TestCheckRejectsUnsafeOrInvalidInputWithoutRepair(t *testing.T) {
 	}
 }
 
+func TestCheckNeedsAForegroundResult(t *testing.T) {
+	a, client, r, _ := agentFixture(t, "")
+	for _, command := range []string{
+		"# only a comment", "  # first\n# second", "false &", "go test ./... & # still running",
+		"true; (false &)", "{ false & }", "coproc sleep 1", "true && (false &)", "time { false & }",
+	} {
+		if err := a.validateCheck(t.Context(), command); err == nil {
+			t.Errorf("accepted %q without a completed command", command)
+		}
+	}
+	for _, command := range []string{
+		"# a comment\ngo test ./...", "printf '%s' '# &'", "test -f 'A&B' && true",
+		"grep 'text' README.md # expected &", "false & wait \"$!\"", "cat <<'END'\n&\nEND",
+		"time (true && printf ok)", "true && { false & wait \"$!\"; }",
+	} {
+		if err := a.validateCheck(t.Context(), command); err != nil {
+			t.Errorf("rejected a foreground check %q: %v", command, err)
+		}
+	}
+	if len(client.requests) != 0 || len(r.calls) != 0 {
+		t.Fatal("validation ran a command or made a model call")
+	}
+}
+
 func TestCheckRequiresApprovalAndCannotBeEdited(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, risk string

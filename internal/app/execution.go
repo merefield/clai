@@ -76,7 +76,7 @@ func (a *Application) reviewAndRun(ctx context.Context, query string, reply *mod
 				}
 				reply.Command = value
 				if agent {
-					if err := checkAgentCommand(value); err != nil {
+					if _, err := checkAgentCommand(value); err != nil {
 						return nil, err
 					}
 					// A changed command has no fresh provider risk label. Keep

@@ -771,7 +771,7 @@ func (a *Application) prepareReply(ctx context.Context, kind, query string, repl
 			return false, err
 		}
 		if kind == "agent" {
-			if err := checkAgentCommand(reply.Command); err != nil {
+			if _, err := checkAgentCommand(reply.Command); err != nil {
 				return false, err
 			}
 		}

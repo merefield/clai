@@ -8,6 +8,7 @@ import (
 
 	"github.com/merefield/clai/internal/model"
 	"github.com/merefield/clai/internal/ui"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // ErrVerification signals a non-passing check whose verdict was already shown.
@@ -26,8 +27,12 @@ func (a *Application) validateCheck(ctx context.Context, command string) error {
 	if !utf8.ValidString(command) {
 		return errors.New("--check must be valid UTF-8 so the command can be displayed exactly")
 	}
-	if err := checkAgentCommand(command); err != nil {
+	tree, err := checkAgentCommand(command)
+	if err != nil {
 		return fmt.Errorf("--check: %w", err)
+	}
+	if tree != nil && !foregroundCheck(tree.Stmts) {
+		return errors.New("--check needs a foreground command. Run the check directly or wait for its exit status")
 	}
 	diagnostic, err := a.Runner.CheckSyntax(ctx, command)
 	if err != nil {
@@ -38,6 +43,31 @@ func (a *Application) validateCheck(ctx context.Context, command string) error {
 		return errors.New("--check has invalid Bash syntax")
 	}
 	return nil
+}
+
+// Bash can return zero for an empty script or immediately after starting
+// a background job. An explicit wait at the end can supply a real status.
+func foregroundCheck(stmts []*syntax.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	for last := stmts[len(stmts)-1]; last != nil && !last.Background; {
+		switch cmd := last.Cmd.(type) {
+		case *syntax.Block:
+			return foregroundCheck(cmd.Stmts)
+		case *syntax.Subshell:
+			return foregroundCheck(cmd.Stmts)
+		case *syntax.BinaryCmd:
+			last = cmd.Y
+		case *syntax.TimeClause:
+			last = cmd.Stmt
+		case *syntax.CoprocClause:
+			return false
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Application) runAgentCheck(ctx context.Context, query string, check *agentCheck) error {
