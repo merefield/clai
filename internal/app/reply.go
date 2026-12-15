@@ -14,6 +14,7 @@ import (
 var (
 	placeholderPattern  = regexp.MustCompile(`\{\{[A-Za-z_][A-Za-z0-9_]*\}\}`)
 	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	emptyObjectPattern  = regexp.MustCompile(`^\{\s*\}$`)
 )
 
 func ParseReply(text string) (model.Reply, error) {
@@ -40,6 +41,12 @@ func ParseReply(text string) (model.Reply, error) {
 			return model.Reply{}, fmt.Errorf("ambiguous reply field %q", key)
 		}
 		normalized[key] = value
+	}
+	// Some models use {} for an empty variable list in a prose answer.
+	// Accept that spelling only for an explicitly empty command. Executable
+	// proposals and the separate agent decoder retain their normal checks.
+	if string(normalized["cmd"]) == `""` && emptyObjectPattern.Match(normalized["variables"]) {
+		delete(normalized, "variables")
 	}
 	b, _ := json.Marshal(normalized)
 	var reply model.Reply

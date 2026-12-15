@@ -89,6 +89,7 @@ func TestTruncatedProjectSummaryRetriesOnceWithoutActions(t *testing.T) {
 		success  bool
 	}{
 		{"short answer", partial, answer, 3, true},
+		{"empty variable object", partial, provider.Response{Text: `{"cmd":"","info":"Start with make serve","risk":"none","variables":{ }}`, FinishReason: "stop"}, 3, true},
 		{"truncated twice", partial, partial, 3, false},
 		{"requested another read", partial, read, 3, false},
 		{"filtered", provider.Response{FinishReason: "content_filter"}, answer, 2, false},
@@ -113,7 +114,7 @@ func TestTruncatedProjectSummaryRetriesOnceWithoutActions(t *testing.T) {
 					t.Fatalf("unsafe summary retry: %+v", last)
 				}
 			}
-			if strings.Count(out.String(), `Read "README.md"`) != 1 || strings.Contains(out.String(), "Start with make serve") != tc.success {
+			if strings.Count(out.String(), `Read "README.md"`) != 1 || strings.Contains(out.String(), "Start with make serve") != tc.success || strings.Contains(out.String(), `"variables"`) {
 				t.Fatalf("wrong project output: %s", out)
 			}
 			for _, secret := range []string{"incomplete-fragment", "project-only-evidence", "must-not-run"} {
