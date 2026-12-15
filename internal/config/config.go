@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -107,12 +108,17 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "clai.cfg"), nil
 }
 
-func Ensure(path string) error {
+func checkFile(path string) error {
 	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("config path %q must be a regular file", path)
+	}
+	return err
+}
+
+func Ensure(path string) error {
+	err := checkFile(path)
 	if err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("config path %q must be a regular file", path)
-		}
 		if err := os.Chmod(path, 0o600); err != nil {
 			return fmt.Errorf("secure config permissions: %w", err)
 		}
@@ -130,15 +136,35 @@ func Load(path string) (*Config, error) {
 	if err := Ensure(path); err != nil {
 		return nil, err
 	}
+	return readFile(path)
+}
+
+// Inspect returns the effective settings and whether a file exists, without
+// creating the file or changing its permissions on a read-only inspection.
+func Inspect(path string) (*Config, bool, error) {
+	if err := checkFile(path); errors.Is(err, os.ErrNotExist) {
+		cfg, err := parse(path, strings.NewReader(defaultText))
+		return cfg, false, err
+	} else if err != nil {
+		return nil, false, err
+	}
+	cfg, err := readFile(path)
+	return cfg, true, err
+}
+
+func readFile(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return parse(path, f)
+}
 
+func parse(path string, input io.Reader) (*Config, error) {
 	values := map[string]string{}
 	var order []string
-	s := bufio.NewScanner(f)
+	s := bufio.NewScanner(input)
 	for s.Scan() {
 		line := s.Text()
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {

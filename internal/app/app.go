@@ -172,8 +172,10 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 			}
 			continue
 		}
-		if strings.HasPrefix(query, "/tools") || strings.HasPrefix(query, "/skills") || strings.HasPrefix(query, "/context") {
-			arguments := strings.Fields(strings.TrimPrefix(query, "/"))
+		arguments := strings.Fields(query)
+		switch arguments[0] {
+		case "/config", "/tools", "/skills", "/context":
+			arguments[0] = strings.TrimPrefix(arguments[0], "/")
 			if handled, err := a.handleBuiltIn(ctx, arguments); handled {
 				if err != nil {
 					a.UI.Error(err.Error())
@@ -188,13 +190,13 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 			continue
 		}
 		kind := ""
-		if strings.Fields(query)[0] == "/agent" {
+		if arguments[0] == "/agent" {
 			query = strings.TrimSpace(strings.TrimPrefix(query, "/agent"))
 			if query == "" {
 				a.UI.Error("usage: /agent <task>")
 				continue
 			}
-			if slices.ContainsFunc(strings.Fields(query), isCheckOption) {
+			if slices.ContainsFunc(arguments[1:], isCheckOption) {
 				a.UI.Error("Supply --check from your shell with clai --agent --check '<command>' <task>.")
 				continue
 			}
@@ -213,6 +215,9 @@ func (a *Application) runParsed(ctx context.Context, args []string, opts request
 }
 
 func (a *Application) handleBuiltIn(ctx context.Context, args []string) (bool, error) {
+	if len(args) > 0 && args[0] == "config" {
+		return true, ConfigCommand(a.UI, a.Config, args[1:])
+	}
 	if len(args) == 1 && args[0] == "copy" {
 		return true, a.copyLastCommand(ctx)
 	}

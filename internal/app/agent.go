@@ -66,6 +66,17 @@ func validAgentOffer(response provider.Response) bool {
 	return ok && choice.NeedsAgent
 }
 
+func commandPolicy(appetite int) string {
+	switch appetite {
+	case 1:
+		return "auto-run green commands"
+	case 2:
+		return "auto-run green and amber commands"
+	default:
+		return "confirm every command"
+	}
+}
+
 func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bool, error) {
 	if !a.UI.Interactive() {
 		return false, errAgentTerminal
@@ -73,14 +84,7 @@ func (a *Application) confirmAgent(ctx context.Context, opts requestOptions) (bo
 	if opts.kind == "" && a.Config.AgentAppetite != 1 {
 		a.UI.Info("This task may need several steps. CLAI can inspect the results and choose the next command. Press Enter to cancel.")
 	}
-	policy := "confirm every command"
-	switch a.Config.RiskAppetite {
-	case 1:
-		policy = "auto-run green commands"
-	case 2:
-		policy = "auto-run green and amber commands"
-	}
-	a.UI.Notice(fmt.Sprintf("Agent mode · up to %s · %s", actionCount(a.Config.AgentMaxActions), policy),
+	a.UI.Notice(fmt.Sprintf("Agent mode · up to %s · %s", actionCount(a.Config.AgentMaxActions), commandPolicy(a.Config.RiskAppetite)),
 		"Commands run as you and can access files outside the project.")
 	a.UI.Notice("Result sharing · "+providerHost(a.Config.API),
 		"CLAI sends commands (including edits and filled values), exit codes and bounded output for this task. These may contain secrets. Only your request and the final answer go into local history.")

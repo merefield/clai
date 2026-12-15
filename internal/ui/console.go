@@ -104,7 +104,7 @@ func (c *Console) Action(label, detail string) {
 	label, detail = safeTerminalText(label), safeTerminalText(detail)
 	width := c.formatWidth()
 	if width > 0 {
-		label = actionHeading(label)
+		label = actionHeading(label, width)
 	}
 	if detail != "" {
 		if width > 0 && ansi.StringWidth(label)+2+ansi.StringWidth(detail) > width {
@@ -115,8 +115,8 @@ func (c *Console) Action(label, detail string) {
 	c.section(label)
 }
 
-func actionHeading(label string) string {
-	return accent(actionColor).Bold().Styled("▸ " + label)
+func actionHeading(label string, width int) string {
+	return accent(actionColor).Bold().Styled(hanging("▸ ", label, width))
 }
 
 func (c *Console) Error(text string) {
@@ -194,7 +194,7 @@ func (c *Console) Command(label string, reply model.Reply) {
 		if label == "" {
 			label = "Command"
 		}
-		command = actionHeading(safeTerminalText(label)) + "\n" + command
+		command = actionHeading(safeTerminalText(label), width) + "\n" + command
 	} else if label != "" {
 		command = safeTerminalText(label) + "\n" + command
 	}
