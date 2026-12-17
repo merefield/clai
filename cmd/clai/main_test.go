@@ -31,6 +31,43 @@ func TestRootCommandHistoryNeedsNoExecutionMarker(t *testing.T) {
 	}
 }
 
+func TestUpdateDoesNotHijackRequests(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"update"}, true},
+		{[]string{"update", "--check"}, true},
+		{[]string{"update", "--force"}, true},
+		{[]string{"update", "my", "packages"}, false},
+		{[]string{"update my packages"}, false},
+		{[]string{"--question", "update"}, false},
+		{nil, false},
+	} {
+		if isUpdateCommand(tc.args) != tc.want {
+			t.Errorf("misrouted %q", tc.args)
+		}
+	}
+}
+
+func TestUpdateBeforeProviderSetup(t *testing.T) {
+	t.Setenv("CLAI_CONFIG", t.TempDir())
+	for _, flag := range []string{"--help", "--force"} {
+		var out bytes.Buffer
+		command := newRootCommand(t.Context())
+		command.SetOut(&out)
+		command.SetErr(&out)
+		command.SetArgs([]string{"update", flag})
+		err := command.Execute()
+		if err != nil {
+			out.WriteString(err.Error())
+		}
+		if (err == nil) != (flag == "--help") || !strings.Contains(out.String(), "Usage: clai update") {
+			t.Fatalf("update %s: %v: %s", flag, err, out.String())
+		}
+	}
+}
+
 func TestRootCommandVersion(t *testing.T) {
 	command := newRootCommand(context.Background())
 	var output bytes.Buffer

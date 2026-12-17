@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 	"github.com/merefield/clai/internal/runner"
 	"github.com/merefield/clai/internal/shellintegration"
 	"github.com/merefield/clai/internal/ui"
+	"github.com/merefield/clai/internal/update"
 )
 
 func main() {
@@ -65,6 +67,9 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 			if runner.InsideCLAI() {
 				return errors.New(runner.NestedAgentError)
 			}
+			if isUpdateCommand(args) {
+				return update.Run(ctx, args[1:], app.CurrentVersion(), command.OutOrStdout(), command.ErrOrStderr())
+			}
 			if len(args) > 0 && args[0] == "config" {
 				console := ui.New(nil, command.OutOrStdout(), command.ErrOrStderr(), false)
 				return app.ConfigCommand(console, nil, args[1:])
@@ -81,6 +86,12 @@ func newRootCommand(ctx context.Context) *cobra.Command {
 			return application.Run(ctx, args)
 		},
 	}
+}
+
+// Keep free-form requests like "clai update my packages" as prompts. Invalid
+// updater flags must not fall through to a model request.
+func isUpdateCommand(args []string) bool {
+	return len(args) > 0 && args[0] == "update" && (len(args) == 1 || strings.HasPrefix(args[1], "-"))
 }
 
 func help(console *ui.Console) error {
@@ -104,6 +115,7 @@ func help(console *ui.Console) error {
 			{"clai setup", "Choose a main model, command approvals and an optional decision provider."},
 			{"clai context show", "Inspect local guidance."},
 			{"clai skills --help", "Find and use local skills."},
+			{"clai update [--check]", "Install the latest release or just check for updates."},
 			{"clai --version, -v", "Show the installed version."},
 			{"clai --help, -h", "Show this guide."},
 		}})
