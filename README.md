@@ -10,6 +10,8 @@ CLAI is an AI-powered terminal assistant that answers questions and turns natura
 ```text
 clai list files by size
 clai how much is 3 times pi
+clai --question "¿Cómo puedo ver los archivos ocultos?"
+clai "「日次 レポート.txt」というファイルの末尾5行を表示して。"
 ```
 
 ![CLAI runs ls after approval, interprets the listing and cancels a proposed deletion.](docs/assets/examples.png)
@@ -18,6 +20,7 @@ This example has [command-result sharing](#history-and-command-result-sharing) e
 
 ## Features
 
+- [Multilingual requests](#ask-in-your-language) with answers and command explanations in your language, depending on the model
 - Direct prompts without wrapping the whole request in quotes
 - Interactive sessions when `clai` is run without a request
 - OpenAI, OpenAI-compatible, Ollama, Anthropic, and Gemini API adapters
@@ -215,6 +218,26 @@ Use `--question` to ask for an answer without executing a command, or `--execute
 clai --question "how do I show hidden files?"
 clai --execute show hidden files
 ```
+
+### Ask in your language
+
+Ask a question or describe a task in a language your model understands. There's no language setting to change. For example, this Spanish request produced a Bash command and a Spanish explanation.
+
+```bash
+clai "Muestra las últimas cinco líneas del archivo «informe diario.txt»."
+```
+
+```text
+  ▸ Command
+    tail -n 5 -- 'informe diario.txt'
+  │ Muestra las últimas cinco líneas de informe diario.txt.
+```
+
+Language support depends on your model. In tests with GPT-6.2 Sol, explanations matched the request language in all 15 languages we tried, including Arabic, Hindi, Japanese, Persian and Spanish.
+
+CLAI's menus and approval prompts stay in English. Live command output appears as the program prints it. If you enable [command-result sharing](#history-and-command-result-sharing), the model can also interpret the output in your language. Sharing is off by default for ordinary commands.
+
+If a short follow-up gets an explanation without a command, repeat the filename or use `clai --execute` to request a proposal under your usual risk policy.
 
 ### Ask about a project
 
@@ -628,6 +651,8 @@ The config holds your credentials. CLAI saves history in a separate JSON file. B
 ## Copying commands
 
 Use `c` at an execution or shell-handoff prompt. The execution prompt stays open after copying. The handoff prompt returns you to your shell after copying. After a one-shot request, run `clai copy`. In an interactive CLAI session, enter `/copy`. Copying works locally without an API key.
+
+Long commands can wrap across lines. The preview can also omit zero-width characters used in Persian text and some emoji. CLAI copies the original command, including those characters. If a filename looks different, paste the command into an editor and check it before running it.
 
 Copy uses the latest recorded request, including an edited command, a command that ran with result sharing off, a declined proposal, or a shell example from an advice-only reply. For Markdown advice with several tagged shell code blocks, it uses the last shell block. A prose-only request leaves nothing to copy.
 
