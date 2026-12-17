@@ -46,7 +46,7 @@ To run a compiled CLAI binary:
 - Bash on `PATH`, used to execute approved commands (Git Bash is suitable on Windows)
 - An API key, provider credential, or non-empty placeholder required by a local service configuration
 
-The Go binary implements HTTP, JSON, and tool handling itself. It does not require `curl` or `jq`.
+The Go binary implements HTTP, JSON, and tool handling itself. Normal requests do not require `curl` or `jq`; the optional updater uses the release installer described below.
 
 Building from source requires Go 1.27.5 as declared in [`go.mod`](go.mod).
 
@@ -94,6 +94,23 @@ clai list files by size
 ```
 
 Setup also offers an optional command name for voice input, such as `computer`. Press Enter to skip it. On Bash, zsh, and PowerShell, setup checks for existing commands, aliases, functions, and shell keywords, then asks before saving shell integration to your profile. See [Calling CLAI by another name](#calling-clai-by-another-name).
+
+## Update an existing installation
+
+**On v3.0.1 or earlier?** Repeat the [release installation](#quickstart) once to get the update command.
+
+Run these commands from your shell:
+
+```sh
+clai update --check   # compare against the latest stable GitHub release
+clai update           # install it if newer
+```
+
+No provider, API key or model request is needed. Phrases such as `clai update my packages` still go to CLAI as ordinary requests. Updates are opt-in: there is no check at startup. `--check` does not download an archive or change anything.
+
+The updater follows symlinks and keeps the executable’s name and location. Release binaries use their bundled installer and verify the archive’s SHA-256 checksum and the new binary’s version before replacement. The usual installer prerequisites apply, including a possible `sudo` prompt for protected Unix directories. On Windows the installer runs in a separate PowerShell process. Your provider settings, history and shell aliases stay in place.
+
+For a source build, update the checkout and repeat your original build or `./install.sh`. Use your package manager for managed installations. The updater leaves local builds and recognised package-manager paths alone and never downgrades.
 
 ## Install from source
 
@@ -382,6 +399,7 @@ Commands, approval prompts, live command output, and history remain literal. Onl
 | `clai shell-init zsh` | Print zsh integration for literal glob characters. |
 | `clai shell-init pwsh` | Print PowerShell integration (`powershell` is also accepted). |
 | `clai --version` | Print the CLAI version. |
+| `clai update [--check]` | [Install the latest stable release](#update-an-existing-installation), or check without installing. |
 | `clai --help` | Print command help. |
 
 Natural-language requests such as `clai clear your history` are recognized locally for common history-clearing phrases and do not call the model.
