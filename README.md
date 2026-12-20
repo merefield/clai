@@ -1,3 +1,6 @@
+> [!NOTE]
+> We don’t accept pull requests. To report a problem or request a feature, please [open a GitHub issue](https://github.com/merefield/clai/issues/new).
+
 # CLAI
 
 [![CI](https://img.shields.io/github/actions/workflow/status/merefield/clai/ci.yml?branch=main&label=CI&logo=github&style=flat-square)](https://github.com/merefield/clai/actions/workflows/ci.yml)
